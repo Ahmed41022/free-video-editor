@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -31,7 +31,7 @@ class ClipSettings:
     audio_quality: str = DEFAULT_QUALITY  # a QUALITY_PRESETS key, used for MP3 output
 
     def copy(self) -> "ClipSettings":
-        return copy.deepcopy(self)
+        return replace(self, edit=self.edit.copy())
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

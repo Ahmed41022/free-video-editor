@@ -152,13 +152,22 @@ def system_lines(ffmpeg: Optional[str], encoders: Optional[tuple[str, ...]]) -> 
     ]
 
 
-def log_startup(ffmpeg: Optional[str]) -> None:
-    """The first entries of a run: which app, on which Windows, with which ffmpeg."""
+def log_startup(ffmpeg: Optional[str], background: bool = False) -> None:
+    """The first entries of a run: which app, on which Windows, with which ffmpeg. With
+    `background` the last one comes later, from another thread: the first run of ffmpeg after the
+    PC was started can take seconds, and the window shouldn't wait for it."""
     log.info("%s %s started", APP_NAME, __version__)
     log.info("%s; Python %s", windows_version(), platform.python_version())
-    log.info(
-        "ffmpeg: %s (version %s)", ffmpeg or "not found",
-        ffmpeg_version(ffmpeg) if ffmpeg else "n/a")
+
+    def log_ffmpeg() -> None:
+        log.info(
+            "ffmpeg: %s (version %s)", ffmpeg or "not found",
+            ffmpeg_version(ffmpeg) if ffmpeg else "n/a")
+
+    if background:
+        threading.Thread(target=log_ffmpeg, name="ffmpeg-version", daemon=True).start()
+    else:
+        log_ffmpeg()
 
 
 # ----- crashes --------------------------------------------------------------------

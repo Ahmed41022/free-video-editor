@@ -477,7 +477,7 @@ class CaptionsPanel(QWidget):
 
     def set_edit(self, edit: Optional[VideoEdit]) -> None:
         """Show these settings without reporting any edit."""
-        self.edit = copy.deepcopy(edit) if edit else None
+        self.edit = edit.copy() if edit else None
         self._updating = True
         try:
             texts = self.texts
