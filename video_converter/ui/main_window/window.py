@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
 from PySide6.QtGui import QUndoStack
@@ -39,13 +40,16 @@ UNDO_LIMIT = 300
 
 class Signals(QObject):
     """Results from background threads, delivered on the UI thread."""
-    loaded = Signal(object, object, object, object)  # item, info, thumbnail paths, waveform
+    loaded = Signal(object, object)  # item, info
+    thumbsRead = Signal(object, object)  # item, its thumbnail files
+    waveRead = Signal(object, object)  # item, its waveform
     afterReady = Signal(int, object)  # request token, QImage or error text
     stillReady = Signal(
         object, object)  # item, the first picture of its video (a QImage) to show meanwhile
     gpuReady = Signal(object)  # the graphics card's name, or None if there is none
     proxyProgress = Signal(object, float)  # item, how much of its smooth preview is made
     proxyDone = Signal(object, object, str)  # item, the preview copy or None, why not
+    draftReady = Signal(object, object)  # item, the quick draft of its preview copy
     proxyDropped = Signal(object)  # item whose paused smooth preview was given up
     frameSaved = Signal(str, str)  # where the frame was saved ("" if it wasn't), why not
     updateChecked = Signal(
@@ -90,22 +94,28 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         self.gpu_encoders: Optional[tuple[str, ...]] = None  # None until the search has finished
         # Daemon threads, and the ffmpeg runs they start are remembered so closing can end them:
         # neither may keep the process alive after the window is gone.
-        self.loader = DaemonPool(2, "media-loader")
+        self.loader = DaemonPool(3, "media-loader")
+        self._readings: list[tuple[MediaItem, Callable[[], None]]] = []  # see _read_extras
+        self._readings_lock = threading.Lock()
         self.procs = ProcessRegistry()
         self.instance = None  # listens for other copies of the app (see watch_for_other_copies)
         self.signals = Signals()
         self.signals.loaded.connect(self._on_loaded)
+        self.signals.thumbsRead.connect(self._on_thumbs_read)
+        self.signals.waveRead.connect(self._on_wave_read)
         self.signals.afterReady.connect(self._on_after_ready)
         self.signals.stillReady.connect(self._on_still_ready)
         self.signals.gpuReady.connect(self._on_gpu_ready)
         self.signals.proxyProgress.connect(self._on_proxy_progress)
         self.signals.proxyDone.connect(self._on_proxy_done)
         self.signals.proxyDropped.connect(self._on_proxy_dropped)
+        self.signals.draftReady.connect(self._on_draft_ready)
         self.signals.frameSaved.connect(self._on_frame_saved)
         self.signals.updateChecked.connect(self._on_update_checked)
         self.proxies = ProxyMaker(
             ffmpeg, self.tmpdir / "preview", self.signals.proxyProgress.emit,
-            self.signals.proxyDone.emit, self.signals.proxyDropped.emit)
+            self.signals.proxyDone.emit, self.signals.proxyDropped.emit,
+            self.signals.draftReady.emit)
         self._after_token = 0
         self._after_busy = False  # a before/after picture is being rendered: at most one at a time
         self._after_again = False  # ...and another was asked for meanwhile

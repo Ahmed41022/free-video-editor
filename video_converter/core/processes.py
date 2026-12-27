@@ -17,11 +17,17 @@ from .winproc import (
 
 log = logging.getLogger(__name__)
 
+BELOW_NORMAL_PRIORITY = 0x4000  # Windows' BELOW_NORMAL_PRIORITY_CLASS
+BACKGROUND_NICENESS = 5  # about the same elsewhere
 
-def start_process(cmd: list[str], **kwargs) -> subprocess.Popen:
+
+def start_process(cmd: list[str], background: bool = False, **kwargs) -> subprocess.Popen:
     """`subprocess.Popen(cmd, **kwargs)`, with the process put in its own job on Windows (see
     ProcessJob). A program that can't be started (not there, or a command line longer than Windows
-    allows) is a ConversionError with a message to show."""
+    allows) is a ConversionError with a message to show. A `background` process gives way to
+    everything else that wants the processor (the window, and the video being played)."""
+    if background and sys.platform == "win32":
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | BELOW_NORMAL_PRIORITY
     try:
         proc = subprocess.Popen(cmd, **kwargs)
     except OSError as exc:
@@ -32,6 +38,11 @@ def start_process(cmd: list[str], **kwargs) -> subprocess.Popen:
                     "This export is too complicated to start (too many cuts or texts at once). "
                     "Try fewer, or export in parts.")) from exc
         raise ConversionError(tr("Couldn't start ffmpeg: {error}", error=exc)) from exc
+    if background and sys.platform != "win32":
+        try:
+            os.setpriority(os.PRIO_PROCESS, proc.pid, BACKGROUND_NICENESS)
+        except OSError:
+            pass  # it is over already, or not allowed: it just runs as usual
     job = ProcessJob.create()
     if job is not None and not job.add(proc):
         job.close()

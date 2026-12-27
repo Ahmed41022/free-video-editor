@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 import subprocess
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 from .core import ConversionError, MediaInfo, parse_media_info
 from .i18n import tr
@@ -63,6 +64,68 @@ def thumbnail_times(duration: float, count: int) -> list[float]:
 # small.
 THUMBNAILS_PER_RUN = 6
 
+# An exact seek decodes everything from the keyframe before it, one second or more of video for
+# each picture (12 pictures of a 4K 60 fps video took 22 s). Showing the next keyframe takes a
+# fifteenth of that, and it is at most a few seconds from the moment asked for, which hardly shows
+# on a timeline with a thumbnail every KEYFRAME_SLOT seconds or more.
+KEYFRAME_SLOT = 1.0
+KEYFRAMES_PER_RUN = 4  # and this many pictures in each of the runs side by side
+_KEYFRAME_ONLY = ["-skip_frame", "nokey", "-noaccurate_seek"]
+
+
+def _thumbnail_run(
+        ffmpeg: str, source: Path, batch: list[tuple[float, Path]], height: int, timeout: float,
+        registry: Optional[ProcessRegistry], options: Sequence[str] = (),
+) -> bool:
+    """Save the pictures of `batch` (time, file) with one ffmpeg. False if it took too long."""
+    cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+    for at, _ in batch:
+        # One decoding thread per input: several inputs already run side by side, and
+        # frame threading would hold many full-size frames per input for no gain.
+        cmd += ["-threads", "1", *options, "-ss", f"{at:.3f}", "-i", str(source)]
+    for n, (_, target) in enumerate(batch):
+        target.unlink(missing_ok=True)  # what exists afterwards was written by this run
+        cmd += [
+            "-map", f"{n}:v:0", "-frames:v", "1", "-vf", f"scale=-2:{height}", "-q:v", "4",
+            "-update", "1",
+            str(target)
+        ]
+    try:
+        # A failed seek makes ffmpeg exit with an error but the other files are still good.
+        run_tracked(cmd, timeout, registry, background=True)
+    except subprocess.TimeoutExpired:
+        log.warning("Reading thumbnails of %s took longer than %.0f s", source.name, timeout)
+        return False
+    return True
+
+
+def _written(target: Path) -> bool:
+    return target.is_file() and target.stat().st_size > 0
+
+
+def _keyframe_thumbnails(
+        ffmpeg: str, source: Path, jobs: list[tuple[float, Path]], height: int, timeout: float,
+        registry: Optional[ProcessRegistry]) -> list[tuple[float, Path]]:
+    """Save the first keyframe from each time on. Returns the jobs that still need an exact seek:
+    the ones that found nothing (there is no keyframe after them), and the ones that got the same
+    picture as the one before them (the keyframes are further apart than the thumbnails)."""
+    batches = [
+        jobs[start:start + KEYFRAMES_PER_RUN] for start in range(0, len(jobs), KEYFRAMES_PER_RUN)
+    ]
+    with ThreadPoolExecutor(len(batches), "thumbnails") as pool:
+        done = pool.map(
+            lambda batch: _thumbnail_run(
+                ffmpeg, source, batch, height, timeout, registry, _KEYFRAME_ONLY), batches)
+        if not all(list(done)):
+            return []  # reading is too slow here for the exact ones to be any better
+    left, before = [], None
+    for at, target in jobs:
+        picture = target.read_bytes() if _written(target) else None
+        if picture is None or picture == before:
+            left.append((at, target))
+        before = picture
+    return left
+
 
 def extract_thumbnails(
     ffmpeg: str, source: Path, out_dir: Path, duration: float, count: int = 12, height: int = 72,
@@ -71,9 +134,10 @@ def extract_thumbnails(
     """Save `count` JPEG thumbnails spread over the video; returns the files that worked.
 
     Every thumbnail is its own fast seek (an `-ss` input), so this stays quick on long videos,
-    and a few of them share each ffmpeg run. A seek that finds no frame just leaves its file out,
-    and a run that takes longer than `timeout` seconds (by default, a time that grows with the
-    video) is stopped and the rest of the thumbnails are left out.
+    and a few of them share each ffmpeg run. Unless they are close together, they show the
+    next keyframe after their moment (see KEYFRAME_SLOT). A seek that finds no frame just
+    leaves its file out, and a run that takes longer than `timeout` seconds (by default, a time
+    that grows with the video) is stopped and the rest of the thumbnails are left out.
     """
     timeout = thumbnail_timeout(duration) if timeout is None else timeout
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -81,27 +145,14 @@ def extract_thumbnails(
         (at, out_dir / f"thumb_{index:03d}.jpg")
         for index, at in enumerate(thumbnail_times(duration, count))
     ]
-    for start in range(0, len(jobs), THUMBNAILS_PER_RUN):
-        batch = jobs[start:start + THUMBNAILS_PER_RUN]
-        cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
-        for at, _ in batch:
-            # One decoding thread per input: several inputs already run side by side, and
-            # frame threading would hold many full-size frames per input for no gain.
-            cmd += ["-threads", "1", "-ss", f"{at:.3f}", "-i", str(source)]
-        for n, (_, target) in enumerate(batch):
-            target.unlink(missing_ok=True)  # what exists afterwards was written by this run
-            cmd += [
-                "-map", f"{n}:v:0", "-frames:v", "1", "-vf", f"scale=-2:{height}", "-q:v", "4",
-                "-update", "1",
-                str(target)
-            ]
-        try:
-            # A failed seek makes ffmpeg exit with an error but the other files are still good.
-            run_tracked(cmd, timeout, registry)
-        except subprocess.TimeoutExpired:
-            log.warning("Reading thumbnails of %s took longer than %.0f s", source.name, timeout)
+    exact = jobs
+    if jobs and duration / count >= KEYFRAME_SLOT:
+        exact = _keyframe_thumbnails(ffmpeg, source, jobs, height, timeout, registry)
+    for start in range(0, len(exact), THUMBNAILS_PER_RUN):
+        if not _thumbnail_run(ffmpeg, source, exact[start:start + THUMBNAILS_PER_RUN], height,
+                              timeout, registry):
             break
-    return [target for _, target in jobs if target.is_file() and target.stat().st_size > 0]
+    return [target for _, target in jobs if _written(target)]
 
 
 def extract_still(
@@ -159,7 +210,7 @@ def extract_waveform(
             str(source), "-map", "0:a:0", "-ac", "1", "-ar",
             str(rate), "-f", "s16le", "-acodec", "pcm_s16le", "-"
         ],
-        waveform_timeout(duration) if timeout is None else timeout, registry,
+        waveform_timeout(duration) if timeout is None else timeout, registry, background=True,
     )
     if result.returncode != 0 or not result.stdout:
         return []

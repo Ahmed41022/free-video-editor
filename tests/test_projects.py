@@ -249,7 +249,7 @@ class WindowCase(unittest.TestCase):
 
     def loaded(self, window):
         self.assertTrue(
-            pump(30, lambda: window.items and all(not i.loading for i in window.items)),
+            pump(30, lambda: window.items and all(not i.reading for i in window.items)),
             "files never loaded")
 
     def tearDown(self):

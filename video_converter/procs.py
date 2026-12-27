@@ -63,11 +63,11 @@ class ProcessRegistry:
 
 def run_tracked(
         cmd: list[str], timeout: Optional[float], registry: Optional[ProcessRegistry] = None,
-        text: bool = False) -> subprocess.CompletedProcess:
+        text: bool = False, background: bool = False) -> subprocess.CompletedProcess:
     """Like `subprocess.run(cmd, capture_output=True)` with no window and no input, but the program
     is registered while it runs. Raises `subprocess.TimeoutExpired` (after ending the program and
     everything it started) when it takes longer than `timeout` seconds, and `ConversionCancelled`
-    when the registry ended it."""
+    when the registry ended it. `background` is `start_process`'s."""
     kwargs: dict[str, Any] = {
         "text": True,
         "encoding": "utf-8",
@@ -76,8 +76,8 @@ def run_tracked(
     # start_process puts the program in a job (Windows), so ending it ends everything it started at
     # once, and the system ends it if this app dies.
     proc = start_process(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-        creationflags=_NO_WINDOW, **kwargs)
+        cmd, background=background, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW, **kwargs)
     job = getattr(proc, "fve_job", None)
     try:
         if registry is not None and not registry.add(proc):

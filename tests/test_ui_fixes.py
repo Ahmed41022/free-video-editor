@@ -93,7 +93,7 @@ class WindowTestCase(unittest.TestCase):
     def load(self, *paths):
         self.window.add_paths(list(paths))
         self.assertTrue(
-            pump(TIMEOUT, lambda: all(not i.loading for i in self.window.items)),
+            pump(TIMEOUT, lambda: all(not i.reading for i in self.window.items)),
             "files never loaded")
 
     def labels(self):

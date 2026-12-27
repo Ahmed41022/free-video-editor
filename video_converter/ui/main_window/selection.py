@@ -60,7 +60,7 @@ class SelectionMixin:
             f"{format_time(self.player.position)} / "
             f"{format_time(info.duration or 0 if info else 0)}")
         self.timeline.setThumbnails(item.thumbs)
-        self.timeline.setWaveform(item.waveform, loading=item.loading)
+        self.timeline.setWaveform(item.waveform, loading=item.loading or item.wave_loading)
         if info is not None and not info.has_video:
             self.view.clear(item.error or tr("Audio only: there's no picture to preview."))
         self._show_settings(item)
