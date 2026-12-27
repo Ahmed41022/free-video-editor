@@ -2,13 +2,19 @@
 
 Playing a 4K or very high bitrate video means decoding and converting every frame, which many PCs
 can't do in real time. The editor plays a small copy instead. The copy is only for watching: crops,
-the before/after picture, thumbnails and exports always use the original file."""
+the before/after picture, thumbnails and exports always use the original file.
+
+Making the copy of a long video takes a while (over a minute for 10 minutes of 1080p at 60 fps), so
+a draft comes first: only the keyframes, with the original sound. That takes a few seconds, and the
+video can be listened to, scrubbed and cut with it until the smooth copy is ready."""
 
 from __future__ import annotations
 
 import itertools
 import logging
 import os
+import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -18,6 +24,7 @@ from .core import (
     ConversionCancelled, ConversionError, MediaInfo, PausableEvent, remove_file, run_ffmpeg,
     total_memory,
 )
+from .procs import run_tracked
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +37,11 @@ HIGH_FPS_PIXELS = 1280 * 720 - 1
 PROXY_FPS = 30  # ...which is made at no more than this many frames per second
 PROXY_LONG_SIDE = 960  # the copy's longer side, in pixels
 KEYFRAME_SECONDS = 1  # a keyframe this often, so jumping around the timeline is quick
+# A video with more pixels to decode than this, over its whole length, gets a draft first. (About
+# 13 s of 1080p at 60 fps, whose copy takes 2 s on a fast PC: a shorter wait needs no draft.)
+DRAFT_PIXELS = 1.5e9
+DRAFT_FPS = 4  # each keyframe is repeated this often until the next one
+CHECK_SECONDS = 2.0  # how much of a video is decoded to see which frames the copy can do without
 # A copy that is put on hold (its file was left for another, or is played as it is) is frozen where
 # it is, not thrown away, so it carries on later instead of starting again. A frozen ffmpeg keeps
 # its memory and its files open, so only a few are kept, and one nobody comes back to is dropped.
@@ -65,15 +77,96 @@ def proxy_size(width: int, height: int) -> tuple[int, int]:
     return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2)
 
 
-def proxy_command(ffmpeg: str, source: Path, output: Path, info: MediaInfo) -> list[str]:
+def needs_draft(info: MediaInfo) -> bool:
+    """Whether making the preview copy takes long enough for a draft to be worth it."""
+    pixels = info.width * info.height * (info.fps or PROXY_FPS) * (info.duration or 0.0)
+    return pixels > DRAFT_PIXELS
+
+
+def draft_command(ffmpeg: str, source: Path, output: Path, info: MediaInfo) -> list[str]:
+    """Make the draft: the keyframes, each shown until the next, with the sound as it is in the
+    file. Only the keyframes are decoded, which takes a tenth of the time the smooth copy does (or
+    less). They are repeated DRAFT_FPS times a second, up to the end of the video: the player shows
+    nothing for a moment that no frame covers, and repeats cost next to nothing."""
+    width, height = proxy_size(info.width, info.height)
+    length = f"{info.duration:.3f}"
+    return [
+        ffmpeg,
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+        "-skip_frame",
+        "nokey",
+        "-i",
+        str(source),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-sn",
+        "-dn",
+        "-vf",
+        # (the fps filter drops the last frame it gets, so that is given to it twice)
+        f"scale={width}:{height}:flags=fast_bilinear,setsar=1,tpad=stop_mode=clone:stop=1,"
+        f"fps={DRAFT_FPS}:eof_action=pass,tpad=stop_mode=clone:stop_duration={length}",
+        "-t",
+        length,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "28",
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        str(5 * DRAFT_FPS),
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        str(output),
+    ]
+
+
+def spare_frames(ffmpeg: str, source: Path, info: MediaInfo) -> bool:
+    """Whether the frames that no other frame is built on can be left undecoded and still leave
+    the copy its PROXY_FPS. In most 60 fps videos every other frame is like that, and leaving them
+    out makes the same copy in 30% less time; where too few would be left, the copy would stutter.
+    A moment from the middle of the video is decoded to find out."""
+    if not info.duration or frame_rate_of(info) < 1.5 * PROXY_FPS:
+        return False
+    seconds = min(CHECK_SECONDS, info.duration / 2)
+    cmd = [
+        ffmpeg, "-hide_banner", "-nostdin", "-skip_frame", "noref", "-ss",
+        f"{info.duration / 2:.3f}", "-t", f"{seconds:.3f}", "-i",
+        str(source), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "null", "-"
+    ]
+    try:
+        result = run_tracked(cmd, 15, text=True, background=True)
+    except (ConversionError, ConversionCancelled, subprocess.TimeoutExpired):
+        return False
+    counts = re.findall(r"frame=\s*(\d+)", result.stderr or "")
+    return bool(counts) and int(counts[-1]) >= 0.95 * PROXY_FPS * seconds
+
+
+def proxy_command(
+        ffmpeg: str, source: Path, output: Path, info: MediaInfo,
+        skip_spare: bool = False) -> list[str]:
     """Make a small, fast-to-decode copy: ultrafast x264, a keyframe every second, and the sound as
     AAC. ffmpeg turns phone videos upright while reading them, so the copy has no rotation to
-    apply."""
+    apply. With `skip_spare` the frames `spare_frames` is about aren't decoded."""
     width, height = proxy_size(info.width, info.height)
     # Cap the rate before shrinking, so the scaler only sees the frames that are kept.
     slow_down = f"fps={PROXY_FPS}," if frame_rate_of(info) > PROXY_FPS + 0.5 else ""
     return [
-        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i",
+        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+        *(["-skip_frame", "noref"] if skip_spare else []), "-i",
         str(source), "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf",
         f"{slow_down}scale={width}:{height}:flags=fast_bilinear,setsar=1", "-c:v", "libx264",
         "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-force_key_frames",
@@ -94,9 +187,12 @@ def paused_memory(job: "_Job") -> int:
 class _Job:
     """One copy: waiting for its turn (never started), running, or paused part-way."""
 
-    def __init__(self, key: Hashable, source: Path, info: MediaInfo, target: Path):
+    def __init__(
+            self, key: Hashable, source: Path, info: MediaInfo, target: Path, draft: bool = False):
         self.key, self.source, self.info, self.target = key, source, info, target
-        self.cancel = PausableEvent()  # set to stop it; it also freezes and releases the run
+        self.draft = draft  # make a draft first
+        # set to stop it; it also freezes and releases the run, which gives way to the playback
+        self.cancel = PausableEvent(background=True)
         self.state = WAITING
         self.paused_order = 0  # when it was paused, counted (a clock can tie)
         self.timer: Optional[threading.Timer] = None  # drops it if it stays paused too long
@@ -108,7 +204,9 @@ class ProxyMaker:
 
     `on_progress(key, fraction)` and `on_done(key, path, error)` are called from the worker thread
     (`path` is None and `error` says why when a copy couldn't be made). A copy that is cancelled
-    reports nothing and leaves no file behind.
+    reports nothing and leaves no file behind. With `on_draft`, a copy that will take a while is
+    preceded by a draft (see `draft_command`), handed over with `on_draft(key, path)`; a draft that
+    can't be made is only logged.
 
     Which copy gets the work: the one `focus` names, then the others in the order they were asked
     for, then the ones that were paused (the latest first). Moving the focus to a copy that is
@@ -121,9 +219,11 @@ class ProxyMaker:
     def __init__(
             self, ffmpeg: str, folder: Path, on_progress: Callable[[Hashable, float], None],
             on_done: Callable[[Hashable, Optional[Path], str],
-                              None], on_dropped: Optional[Callable[[Hashable], None]] = None):
+                              None], on_dropped: Optional[Callable[[Hashable], None]] = None,
+            on_draft: Optional[Callable[[Hashable, Path], None]] = None):
         self.ffmpeg, self.folder = ffmpeg, folder
         self.on_progress, self.on_done, self.on_dropped = on_progress, on_done, on_dropped
+        self.on_draft = on_draft
         self._lock = threading.RLock()
         self._jobs: dict[Hashable, _Job] = {}  # in the order they were asked for
         self._front: Optional[Hashable] = None
@@ -134,15 +234,16 @@ class ProxyMaker:
         self._counter = 0
         self._pauses = itertools.count(1)  # numbers the pauses; only used with the lock held
 
-    def request(self, key: Hashable, source: Path, info: MediaInfo) -> bool:
+    def request(self, key: Hashable, source: Path, info: MediaInfo, draft: bool = True) -> bool:
         """Ask for a copy for `key`, unless one is already on its way (running or paused). Returns
-        whether it was asked for."""
+        whether it was asked for. `draft` is False when there is a draft already."""
         with self._lock:
             if self._closed or key in self._jobs:
                 return False
             self._counter += 1
             target = self.folder / f"preview-{self._counter}.mp4"
-            self._jobs[key] = _Job(key, source, info, target)
+            draft = draft and self.on_draft is not None and needs_draft(info)
+            self._jobs[key] = _Job(key, source, info, target, draft)
         self._balance()
         return True
 
@@ -270,7 +371,8 @@ class ProxyMaker:
             job.state = RUNNING
             # a daemon thread: a copy still running never holds up quitting
             job.thread = threading.Thread(
-                target=self._make, args=(job.key, job.source, job.info, job.target, job.cancel),
+                target=self._make,
+                args=(job.key, job.source, job.info, job.target, job.cancel, job.draft),
                 daemon=True, name="preview-copy")
             self._threads = [t for t in self._threads if t.is_alive()] + [job.thread]
             job.thread.start()
@@ -320,7 +422,9 @@ class ProxyMaker:
 
     def _make(
             self, key: Hashable, source: Path, info: MediaInfo, target: Path,
-            cancel: threading.Event) -> None:
+            cancel: threading.Event, draft: bool = False) -> None:
+        if draft:
+            self._make_draft(key, source, info, target, cancel)
         if cancel.is_set():
             return
         part = target.with_name(target.stem + ".part.mp4")
@@ -332,9 +436,10 @@ class ProxyMaker:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             log.info("Making a smooth preview of %s (%sx%s)", source.name, info.width, info.height)
+            skip_spare = spare_frames(self.ffmpeg, source, info)
             run_ffmpeg(
-                proxy_command(self.ffmpeg, source, part, info), part, info.duration, progress,
-                cancel)
+                proxy_command(self.ffmpeg, source, part, info, skip_spare), part, info.duration,
+                progress, cancel)
             if cancel.is_set():
                 remove_file(part)
                 return
@@ -355,6 +460,29 @@ class ProxyMaker:
             return
         log.info("Smooth preview of %s is ready", source.name)
         self.on_done(key, target, "")
+
+    def _make_draft(
+            self, key: Hashable, source: Path, info: MediaInfo, target: Path,
+            cancel: threading.Event) -> None:
+        """The draft of the copy that will be `target`. Whatever goes wrong, the copy is still
+        made."""
+        draft = target.with_name(target.stem + ".draft.mp4")
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            run_ffmpeg(
+                draft_command(self.ffmpeg, source, draft, info), draft, info.duration, None,
+                cancel)
+        except ConversionCancelled:
+            remove_file(draft)
+            return
+        except (ConversionError, OSError) as exc:
+            remove_file(draft)
+            log.info("No draft preview of %s: %s", source.name, exc)
+            return
+        if cancel.is_set():
+            remove_file(draft)
+        else:
+            self.on_draft(key, draft)
 
     def _finished(self, key: Hashable, cancel: threading.Event) -> None:
         with self._lock:

@@ -23,10 +23,12 @@ log = logging.getLogger(__name__)
 
 class PausableEvent(threading.Event):
     """A cancel event for `run_ffmpeg` that can also freeze the run it is given to and let it carry
-    on. `pause()` before the run has started its ffmpeg freezes it as soon as it starts."""
+    on. `pause()` before the run has started its ffmpeg freezes it as soon as it starts. A
+    `background` run gives way to everything else that wants the processor."""
 
-    def __init__(self) -> None:
+    def __init__(self, background: bool = False) -> None:
         super().__init__()
+        self.background = background
         self._guard = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
         self.paused = False
@@ -76,8 +78,9 @@ def run_ffmpeg(
     log.info("ffmpeg: %s", subprocess.list2cmdline(cmd))
     with graph_files(cmd) as run_cmd:
         proc = start_process(
-            run_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-            errors="replace", stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW, cwd=cwd,
+            run_cmd, background=getattr(cancel_event, "background", False), stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW, cwd=cwd,
         )
         job: Optional[ProcessJob] = proc.fve_job  # type: ignore[attr-defined]
         if isinstance(cancel_event, PausableEvent):

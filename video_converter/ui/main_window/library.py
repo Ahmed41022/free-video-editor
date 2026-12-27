@@ -159,6 +159,11 @@ class LibraryMixin:
         for row, item in ordered:
             self.items.insert(min(row, len(self.items)), item)
             self.media_list.insertItem(min(row, self.media_list.count()), item.list_item)
+            # one that was removed before everything of it was read: carry on
+            if item.loading:
+                self.loader.submit(self._load_item, item)
+            elif item.reading:
+                self._read_extras(item)
         self._update_list_actions()
         self.media_list.setCurrentRow(self.items.index(ordered[0][1]))
 
@@ -211,56 +216,90 @@ class LibraryMixin:
         item.list_item.setToolTip(f"{item.path}\n{text.splitlines()[-1]}")
 
     def _thumb_folder(self, item: MediaItem) -> Path:
-        """Where `item`'s thumbnails are kept: a folder of its own, named by a number that is never
+        """Where `item`'s thumbnails are kept: a folder of its own, named by numbers that are never
         reused."""
-        return self.tmpdir / f"thumbs-{item.serial}"
+        return self.tmpdir / f"thumbs-{item.serial}-{item.folder_no}"
 
     def _load_item(self, item: MediaItem) -> None:
-        """Background thread: read the file's details, thumbnails and waveform. However it goes,
-        the window is told (with an error to show when the file couldn't be read), so a file is
-        never left on "Loading…"."""
+        """Background thread: read the file's details, which is all it takes to play and edit it.
+        However it goes, the window is told (with an error to show when the file couldn't be
+        read), so a file is never left on "Loading…". The thumbnails and the waveform come
+        after."""
         # the window closed, or the file was removed while it waited
         if self.closed or item not in self.items:
             return
-        info, thumbs, wave = MediaInfo(duration=None), [], []
-        if item.restored and not item.path.exists():
-            # A file of a project that was moved or deleted: it stays in the list (and in the
-            # project), marked, so it isn't lost when the project is saved again.
-            item.missing = True
-            item.error = tr("File not found: it was moved or deleted")
-            try:
-                if not self.closed and item in self.items:
-                    self.signals.loaded.emit(item, info, thumbs, wave)
-            finally:
-                self._remove_tmpdir_if_closed()
-            return
+        info = MediaInfo(duration=None)
         try:
-            info = probe_file(self.ffmpeg, item.path, self.procs)
-            if info.has_video and info.duration:
-                thumbs = self._optionally(
-                    extract_thumbnails, self.ffmpeg, item.path, self._thumb_folder(item),
-                    info.duration, registry=self.procs) or []
-            if info.has_audio:
-                wave = self._optionally(
-                    extract_waveform, self.ffmpeg, item.path, info.duration,
-                    registry=self.procs) or []
+            if item.restored and not item.path.exists():
+                # A file of a project that was moved or deleted: it stays in the list (and in the
+                # project), marked, so it isn't lost when the project is saved again.
+                item.missing = True
+                item.error = tr("File not found: it was moved or deleted")
+            else:
+                info = probe_file(self.ffmpeg, item.path, self.procs)
         except ConversionCancelled:  # the window is closing
             self._remove_tmpdir_if_closed()
             return
         except ReadTimeout as exc:
-            info, thumbs, wave = MediaInfo(duration=None), [], []
             item.error = str(exc)
         except Exception as exc:  # whatever it was, the file must not stay on "Loading…"
             log.error("Couldn't read %s", item.path, exc_info=True)
-            info, thumbs, wave = MediaInfo(duration=None), [], []
             item.error = tr("Can't read this file ({error})", error=exc)
         try:
-            if self.closed or item not in self.items:
-                self._remove_folder(self._thumb_folder(item))  # removed while it was being read
-            else:
-                self.signals.loaded.emit(item, info, thumbs, wave)
+            if not self.closed and item in self.items:
+                self.signals.loaded.emit(item, info)
         finally:
             self._remove_tmpdir_if_closed()
+
+    def _read_extras(self, item: MediaItem) -> None:
+        """Read what is still missing of a file whose details are known, in the background: its
+        thumbnails and its waveform, side by side."""
+        readings = []
+        if item.thumbs_loading:
+            readings.append((item, lambda: self._read_thumbs(item)))
+        if item.wave_loading:
+            readings.append((item, lambda: self._read_wave(item)))
+        with self._readings_lock:
+            self._readings += readings
+        try:
+            for _ in readings:
+                self.loader.submit(self._read_next)
+        except RuntimeError:  # the loader is already shut down
+            pass
+
+    def _read_next(self) -> None:
+        """Background thread: one of the readings that are left, the selected file's first."""
+        with self._readings_lock:
+            if not self._readings:
+                return
+            at = next((n for n, (item, _) in enumerate(self._readings) if item is self.current), 0)
+            item, read = self._readings.pop(at)
+        if self.closed or item not in self.items:
+            return
+        try:
+            read()
+        except ConversionCancelled:  # the window is closing
+            pass
+        finally:
+            self._remove_tmpdir_if_closed()
+
+    def _read_thumbs(self, item: MediaItem) -> None:
+        folder = self._thumb_folder(item)
+        thumbs = self._optionally(
+            extract_thumbnails, self.ffmpeg, item.path, folder, item.info.duration,
+            registry=self.procs) or []
+        if self.closed or item not in self.items or folder != self._thumb_folder(item):
+            # removed while it was being read (and maybe brought back, which reads it again)
+            self._remove_folder(folder)
+        else:
+            self.signals.thumbsRead.emit(item, thumbs)
+
+    def _read_wave(self, item: MediaItem) -> None:
+        wave = self._optionally(
+            extract_waveform, self.ffmpeg, item.path, item.info.duration,
+            registry=self.procs) or []
+        if not self.closed:
+            self.signals.waveRead.emit(item, wave)
 
     def _optionally(self, read, *args, **kwargs):
         """Run one of the readings that only add to the picture (thumbnails, waveform): if it fails
@@ -278,10 +317,8 @@ class LibraryMixin:
     def _remove_folder(self, folder: Path) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
-    def _on_loaded(
-            self, item: MediaItem, info: MediaInfo, thumbs: list[Path], wave: list[float]) -> None:
+    def _on_loaded(self, item: MediaItem, info: MediaInfo) -> None:
         if self.closed or item not in self.items:
-            self._remove_folder(self._thumb_folder(item))
             return
         item.info, item.loading = info, False
         if not self._gpu_started:
@@ -291,15 +328,32 @@ class LibraryMixin:
             item.error = tr("Not a video or audio file")
         if not info.has_video and info.has_audio:
             item.settings.output = OUTPUT_AUDIO
-        item.thumbs = [QPixmap(str(p)) for p in thumbs]
-        item.thumb_paths = list(thumbs)
-        self._thumbnails_ready(item)
-        item.waveform = wave
+        item.thumbs_loading = bool(info.has_video and info.duration)
+        item.wave_loading = info.has_audio
         if item.list_item is not None:
-            if item.thumbs:
-                item.list_item.setIcon(item.thumbs[len(item.thumbs) // 2])
             self._show_item_text(item)
         if item is self.current:
             self._begin_playback(
                 item)  # the file's details are known now: the right file to play can be chosen
             self.select(item, reload=False)
+        self._read_extras(item)
+
+    def _on_thumbs_read(self, item: MediaItem, thumbs: list[Path]) -> None:
+        if self.closed or item not in self.items:
+            self._remove_folder(self._thumb_folder(item))
+            return
+        item.thumbs_loading = False
+        item.thumbs = [QPixmap(str(p)) for p in thumbs]
+        item.thumb_paths = list(thumbs)
+        self._thumbnails_ready(item)
+        if item.thumbs and item.list_item is not None:
+            item.list_item.setIcon(item.thumbs[len(item.thumbs) // 2])
+        if item is self.current:
+            self.timeline.setThumbnails(item.thumbs)
+
+    def _on_wave_read(self, item: MediaItem, wave: list[float]) -> None:
+        if self.closed:
+            return
+        item.waveform, item.wave_loading = wave, False
+        if item is self.current:
+            self.timeline.setWaveform(wave)

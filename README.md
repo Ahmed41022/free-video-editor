@@ -55,7 +55,8 @@ and so is the app: see **Arabic interface** below.
 - Crop box right on the video: drag it to choose what to keep, drag a corner (or scroll) to zoom
 - Before / after view that renders exactly what the export will look like, adjustments and looks included
 - **Smooth previews**: 4K and other very large or very fast videos play from a small copy that is made in the
-  background (see *Smooth previews* under **View**; exports always use the original). The copy of the file you
+  background (see *Smooth previews* under **View**; exports always use the original). Until it is ready, a quick
+  draft plays, which has all of the sound but only shows a new picture every few seconds. The copy of the file you
   select gets the work. If you pick another file meanwhile, the copy being made is paused where it is, not
   thrown away, and carries on when you come back or when the other copy is done (the paused copies may hold
   up to 10% of the PC's memory together, and the oldest is dropped first beyond that; one nobody comes

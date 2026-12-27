@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from ..captions import Logo, Subtitles, TextItem
@@ -155,6 +155,13 @@ class VideoEdit:
     @property
     def crops(self) -> bool:
         return self.fit == "crop" or self.aspect is None
+
+    def copy(self) -> "VideoEdit":
+        """An independent copy. (copy.deepcopy does the same 20 times slower with a few hundred
+        cuts, and every step of a slider drag needs several.)"""
+        return replace(
+            self, keep=list(self.keep), texts=[replace(text) for text in self.texts],
+            logo=replace(self.logo), subtitles=replace(self.subtitles))
 
     def segments(self, duration: Optional[float], fps: Optional[float] = None) -> list[Segment]:
         """The parts of a source `duration` seconds long that the export keeps. Given the source's

@@ -23,16 +23,17 @@ class PreviewsMixin:
 
     def _preview_copy(self, item: MediaItem) -> Optional[Path]:
         """The small copy to play instead of `item`'s file, if there is one and it should be
-        used."""
-        if (self.smooth_previews and not item.play_original and item.proxy is not None
-                and item.proxy.is_file()):
-            return item.proxy
+        used: the smooth one, or its draft until that is ready."""
+        if self.smooth_previews and not item.play_original:
+            for copy in (item.proxy, item.draft):
+                if copy is not None and copy.is_file():
+                    return copy
         return None
 
     def _awaiting_copy(self, item: MediaItem) -> bool:
         """Whether `item` is a video too big (or too fast) to play as it is, whose smooth preview
-        copy isn't ready yet. Playing the original meanwhile is what made the app crash inside Qt's
-        decoder, so it waits."""
+        copy (and its draft) isn't ready yet. Playing the original meanwhile is what made the app
+        crash inside Qt's decoder, so it waits."""
         return bool(
             self.smooth_previews and not item.play_original and not item.loading and not item.error
             and not item.proxy_failed and self._preview_copy(item) is None
@@ -103,7 +104,7 @@ class PreviewsMixin:
             self._update_preview_status()
             return
         item.proxy_progress = 0.0
-        if not self.proxies.request(item, item.path, item.info):
+        if not self.proxies.request(item, item.path, item.info, draft=item.draft is None):
             item.proxy_progress = None
         self._update_preview_status()
 
@@ -137,6 +138,23 @@ class PreviewsMixin:
             if item is self.current:
                 self._update_preview_status()
 
+    def _on_draft_ready(self, item: MediaItem, path: Path) -> None:
+        """The quick draft of a smooth copy: play it until the copy is ready."""
+        if self.closed or item not in self.items or item.proxy is not None or item.proxy_failed:
+            self._delete_soon(path)
+            return
+        item.draft = path
+        if item is self.current and self._preview_copy(item) == path:
+            self._switch_player(path, upright=True)
+
+    def _drop_draft(self, item: MediaItem) -> None:
+        """Delete `item`'s draft, once nothing plays it any more."""
+        if item.draft is not None:
+            if self.player.source == item.draft:
+                self.player.load(None)  # let go of the file first
+            self._delete_soon(item.draft)
+            item.draft = None
+
     def _on_proxy_done(self, item: MediaItem, path: Optional[Path], error: str) -> None:
         item.proxy_progress = None
         if self.closed or item not in self.items:
@@ -147,8 +165,8 @@ class PreviewsMixin:
             item.proxy_failed = True
             if item is self.current:
                 # the original was held back for the copy: play it after all
-                if self.player.source is None:
-                    self.player.load(item.path)
+                if self.player.source is None or self.player.source == item.draft:
+                    self._switch_player(item.path, upright=False)
                 self.statusBar().showMessage(
                     tr("Couldn't prepare a smooth preview, so the original plays instead."), 6000)
         else:
@@ -156,6 +174,7 @@ class PreviewsMixin:
             if item is self.current and self.smooth_previews and not item.play_original:
                 self._switch_player(path, upright=True)
                 self.statusBar().showMessage(tr("The smooth preview is ready."), 4000)
+        self._drop_draft(item)
         self._apply_copy_priorities()
         self._update_preview_status()
 
@@ -225,8 +244,7 @@ class PreviewsMixin:
             copy = self._preview_copy(item)
             if copy is not None:
                 self._switch_player(copy, upright=True)
-            else:
-                self._prepare_preview_copy(item)
+            self._prepare_preview_copy(item)  # (nothing to do when the smooth one is there)
         self._update_preview_status()
 
     def _drop_preview_copy(self, item: MediaItem) -> None:
@@ -239,7 +257,9 @@ class PreviewsMixin:
                 self.player.load(None)  # let go of the file first
             self._delete_soon(item.proxy)
             item.proxy = None
+        self._drop_draft(item)
         self._remove_folder(self._thumb_folder(item))
+        item.folder_no += 1
 
     def _delete_soon(self, path: Path, attempts: int = 20) -> None:
         """Delete a file the player may keep open for a moment after being told to let go of it."""
@@ -258,6 +278,11 @@ class PreviewsMixin:
             self.player.swap_source(item.path, upright=False)
             self.statusBar().showMessage(
                 tr("The smooth preview wouldn't play, so the original plays instead."), 6000)
+            return
+        if item is not None and item.draft is not None and self.player.source == item.draft:
+            # The draft won't play: show the first picture until the smooth copy is ready.
+            self._drop_draft(item)
+            self._show_still(item)
             return
         if (item is not None and self.smooth_previews and not item.play_original
                 and item.proxy is not None and item.proxy.is_file()

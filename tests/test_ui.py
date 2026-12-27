@@ -958,7 +958,7 @@ class MainWindowTests(unittest.TestCase):
     def load(self, *paths):
         self.window.add_paths(list(paths))
         self.assertTrue(
-            pump(TIMEOUT, lambda: all(not i.loading for i in self.window.items)),
+            pump(TIMEOUT, lambda: all(not i.reading for i in self.window.items)),
             "files never loaded")
 
     def test_adding_files_and_folders_skips_duplicates(self):
@@ -1151,7 +1151,7 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(
             sorted(item.path.name for item in self.window.items), ["song.mp3", "video.mp4"])
         self.assertTrue(
-            pump(TIMEOUT, lambda: all(not i.loading for i in self.window.items)),
+            pump(TIMEOUT, lambda: all(not i.reading for i in self.window.items)),
             "files never loaded")
         song = next(i for i in self.window.items if i.path.name == "song.mp3")
         self.assertFalse(song.info.has_video)

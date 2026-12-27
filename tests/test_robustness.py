@@ -301,8 +301,13 @@ class MediaTimeoutTests(unittest.TestCase):
                                   side_effect=subprocess.TimeoutExpired("ffmpeg", 1)) as run:
             self.assertEqual(
                 media.extract_thumbnails("ffmpeg", Path("a.mp4"), Path(folder), 60.0), [])
+            # The runs that read the keyframes go side by side, and no exact seeks follow them.
+            self.assertEqual(run.call_count, 12 // media.KEYFRAMES_PER_RUN)
+            self.assertEqual(run.call_args.args[1], media.thumbnail_timeout(60.0))
+            run.reset_mock()
+            self.assertEqual(
+                media.extract_thumbnails("ffmpeg", Path("a.mp4"), Path(folder), 6.0), [])
         self.assertEqual(run.call_count, 1, "it should stop after the first run that timed out")
-        self.assertEqual(run.call_args.args[1], media.thumbnail_timeout(60.0))
 
     @unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
     def test_the_real_details_are_read(self):
@@ -369,7 +374,7 @@ class WindowCase(unittest.TestCase):
         return paths
 
     def loaded(self, *items):
-        return pump(TIMEOUT, lambda: all(not i.loading for i in items))
+        return pump(TIMEOUT, lambda: all(not i.reading for i in items))
 
 
 class LoadingTests(WindowCase):
@@ -581,17 +586,18 @@ class ClosingTests(WindowCase):
             gate.wait(TIMEOUT)
             return MediaInfo(duration=None)
 
-        a, b, c, d = self.junk("a.mp4", "b.mp4", "c.mp4", "d.mp4")
+        files = self.junk("a.mp4", "b.mp4", "c.mp4", "d.mp4", "e.mp4")
         with mock.patch("video_converter.ui.main_window.library.probe_file", side_effect=probe):
-            self.window.add_paths([a, b, c, d])
-            self.assertTrue(pump(TIMEOUT, lambda: len(read) == 2), "the two loaders never started")
-            for name in ("d.mp4", "c.mp4"):
+            self.window.add_paths(files)
+            self.assertTrue(
+                pump(TIMEOUT, lambda: len(read) == 3), "the three loaders never started")
+            for name in ("e.mp4", "d.mp4"):
                 self.window.media_list.setCurrentRow(
                     [i.path.name for i in self.window.items].index(name))
                 self.window.remove_selected()
             gate.set()
             self.window.loader.shutdown(wait=True)
-        self.assertEqual(sorted(read), ["a.mp4", "b.mp4"])
+        self.assertEqual(sorted(read), ["a.mp4", "b.mp4", "c.mp4"])
 
     def test_a_file_removed_while_it_is_being_read_leaves_no_thumbnails(self):
         gate, folders = threading.Event(), []
@@ -1002,7 +1008,7 @@ class LimitsTests(WindowCase):
             self.assertFalse(self.window._gpu_started, "the search started with the window")
             detect.assert_not_called()
             self.window.add_paths([self.first])
-            self.assertTrue(self.loaded(self.window.items[0]))
+            self.assertTrue(pump(TIMEOUT, lambda: not self.window.items[0].loading))
             self.assertFalse(
                 self.window._gpu_started, "the search started the moment the file loaded")
             self.assertTrue(pump(TIMEOUT, lambda: self.window.gpu_encoders is not None))

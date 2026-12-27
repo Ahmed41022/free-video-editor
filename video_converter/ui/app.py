@@ -151,7 +151,7 @@ def main(paths: Optional[list[str]] = None) -> int:
     diagnostics.install_excepthooks(reporter.report)
 
     ffmpeg = find_ffmpeg()
-    diagnostics.log_startup(ffmpeg)
+    diagnostics.log_startup(ffmpeg, background=True)
     if not ffmpeg:
         QMessageBox.critical(
             None, tr("ffmpeg not found"),

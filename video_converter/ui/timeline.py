@@ -130,8 +130,15 @@ class Timeline(QWidget):
         self.text_selected = -1
         self._drag: Optional[str] = None  # "in", "out", "cut" or "playhead"
         self._edge: Optional[tuple[int, str]] = None
+        self._layer: Optional[QPixmap] = None  # everything but the playhead, as last painted...
+        self._layer_key: Optional[tuple] = None  # ...for this size and these colors
 
     # ----- data ---------------------------------------------------------------
+
+    def _repaint(self) -> None:
+        """Something other than the playhead changed: paint everything again."""
+        self._layer = None
+        self.update()
 
     def clear(self) -> None:
         self.duration = self.position = 0.0
@@ -141,37 +148,45 @@ class Timeline(QWidget):
         self.waveform_loading = False
         self._thumb_cache.clear()
         self.text_spans, self.text_selected = [], -1
-        self.update()
+        self._repaint()
 
     def setDuration(self, duration: float) -> None:
         self.duration = max(duration or 0.0, 0.0)
-        self.update()
+        self._repaint()
 
     def setPosition(self, seconds: float) -> None:
-        if self._drag != "playhead":
-            self.position = seconds
-            self.update()
+        if self._drag != "playhead" and seconds != self.position:
+            self._move_playhead(seconds)
+
+    def _move_playhead(self, seconds: float) -> None:
+        """Only the strips the playhead leaves and enters are painted again: while playing this
+        happens many times a second."""
+        for t in (self.position, seconds):
+            self.update(QRectF(self._x(t) - 7, 0, 14, self.height()).toAlignedRect())
+        self.position = seconds
 
     def setTrim(self, start: Optional[float], end: Optional[float]) -> None:
-        if self._drag not in ("in", "out"):
+        if self._drag not in ("in", "out") and (start, end) != (self.start, self.end):
             self.start, self.end = start, end
-            self.update()
+            self._repaint()
 
     def setKeep(self, keep: list[Range]) -> None:
-        if self._drag != "cut":
+        if self._drag != "cut" and keep != self.keep:
             self.keep = list(keep)
-            self.update()
+            self._repaint()
 
     def setTexts(self, spans: list[list[Range]], selected: int = -1) -> None:
         """Show when the texts are on screen: `spans[i]` are the parts of the source (in source
         seconds) text i plays over, `selected` the one being edited."""
-        self.text_spans, self.text_selected = [list(s) for s in spans], selected
-        self.update()
+        spans = [list(s) for s in spans]
+        if (spans, selected) != (self.text_spans, self.text_selected):
+            self.text_spans, self.text_selected = spans, selected
+            self._repaint()
 
     def setThumbnails(self, pixmaps: list[QPixmap]) -> None:
         self.thumbnails = pixmaps
         self._thumb_cache.clear()
-        self.update()
+        self._repaint()
 
     def _scaled_thumbnail(self, pix: QPixmap, width: int) -> QPixmap:
         """`pix` scaled to fill a slot `width` wide, remembered: painting happens many times a
@@ -192,7 +207,7 @@ class Timeline(QWidget):
         means "wait" rather than "this file has no sound"."""
         self.waveform = levels
         self.waveform_loading = loading
-        self.update()
+        self._repaint()
 
     def wave_message(self) -> str:
         """What the empty sound lane says."""
@@ -271,7 +286,7 @@ class Timeline(QWidget):
                 self.keep = tidy
                 self.keepChanged.emit(list(tidy))
             self.keepEditFinished.emit()
-        self.update()
+        self._repaint()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         if self.duration > 0 and self._drag is None:
@@ -301,15 +316,33 @@ class Timeline(QWidget):
             self.seekRequested.emit(
                 a if side == "start" else b if side == "split" else max(b - 0.04, 0.0))
         elif self._drag == "playhead":
-            self.position = t
+            self._move_playhead(t)
             self.seekRequested.emit(t)
-        self.update()
+            return
+        self._repaint()
 
     # ----- painting -----------------------------------------------------------
 
     def paintEvent(self, _event) -> None:
         c = theme.colors()
+        ratio = self.devicePixelRatioF()
+        key = (self.width(), self.height(), ratio, self.font().key(), *c.values())
+        if self._layer is None or key != self._layer_key:
+            self._layer = QPixmap(self.size() * ratio)
+            self._layer.setDevicePixelRatio(ratio)
+            self._layer_key = key
+            layer = QPainter(self._layer)
+            layer.setFont(self.font())
+            self._paint_layer(layer, c)
+            layer.end()
         p = QPainter(self)
+        p.drawPixmap(0, 0, self._layer)
+        if self.duration > 0:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            self._paint_playhead(p, c)
+
+    def _paint_layer(self, p: QPainter, c: dict[str, str]) -> None:
+        """Everything but the playhead."""
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(c["panel"]))
         left, width = self.track_left, self.track_width
@@ -425,8 +458,8 @@ class Timeline(QWidget):
         p.drawLine(QPointF(in_x, top), QPointF(out_x, top))
         p.drawLine(QPointF(in_x, bottom), QPointF(out_x, bottom))
 
-        # playhead
-        x = self._x(self.position)
+    def _paint_playhead(self, p: QPainter, c: dict[str, str]) -> None:
+        x, bottom = self._x(self.position), RULER_H + THUMBS_H + 4 + WAVE_H
         pen = QPen(QColor(c["danger"]))
         pen.setWidthF(2)
         p.setPen(pen)
