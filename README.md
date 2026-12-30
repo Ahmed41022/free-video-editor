@@ -65,6 +65,7 @@ and so is the app: see **Arabic interface** below.
   carries on from there when you untick it. While a big original is playing as it is, the other paused copies
   stay paused, so that nothing adds to the load.
 - Undo and redo for every change, dark and light themes, and drag-and-drop of files and folders
+- Add a whole folder, with its subfolders if you want, and take or leave out files by name
 - **Arabic interface** (واجهة عربية) from version 3.0: every menu, label, tooltip, message and dialog is in Arabic and
   the window runs right to left. It follows Windows by default (Arabic if Windows is set to Arabic, otherwise
   English); choose **View → Language → English / العربية / Same as Windows** at any time, and restart the app to
@@ -140,7 +141,8 @@ and so is the app: see **Arabic interface** below.
 ## How to use
 
 0. Start from the home page: open a project, or pick a feature, or just add files (opening the app with files, or sending files to it, goes straight to the editor)
-1. Click **Add files** or **Add folder**, or drop videos onto the window (or onto the exe)
+1. Click **Add files** or **Add folder**, or drop videos onto the window (or onto the exe). For a
+   folder you can include its subfolders and choose which names to take (see below)
 2. Pick a file, then choose a preset or set the shape, crop, picture, trim, cuts, speed, fades, text and sound on the right
 3. Click **Export** (or **Export all**); exports run in the queue at the bottom while you keep working
 
@@ -149,6 +151,17 @@ ones to join (or none, to join them all) and click **Join into one**. Each clip 
 speed, fades, volume and noise reduction; the result takes its size, frame rate, quality, even loudness and
 background music from the first clip, and clips of another shape get black bars. If the first clip is set to
 MP3, you get one MP3 instead.
+
+### Adding a folder
+
+**Add folder** (or dropping a folder on the window) shows the videos and audio files it would add before it adds them:
+
+- **Include files in subfolders** looks in every folder inside it too. The choice is remembered. Hidden folders and
+  links to other folders are skipped.
+- **Name contains** takes only the files with that text in their name, and **Name doesn't contain** leaves files out:
+  `(phone-ready)` there skips the copies you already made. Capital letters don't matter. Put commas between
+  several words (one of them is enough), and use `*` for any text and `?` for any one character: `*_final` finds
+  names that end in `_final`.
 
 ### Videos that won't play on your phone
 

@@ -14,7 +14,7 @@ from .commands import graph_files
 from .errors import ConversionCancelled, ConversionError
 from .paths import check_not_input, input_files, remove_file
 from .processes import (
-    pause_process, process_memory, resume_process, start_process, stop_process,
+    pause_process, process_memory, resume_process, set_background, start_process, stop_process,
 )
 from .winproc import _NO_WINDOW, ProcessJob
 
@@ -37,8 +37,17 @@ class PausableEvent(threading.Event):
         """Called by `run_ffmpeg` with the ffmpeg it started (and with None when it is over)."""
         with self._guard:
             self._proc = proc
-            if proc is not None and self.paused:
-                pause_process(proc)
+            if proc is not None:
+                set_background(proc, self.background)  # it may have changed while this one started
+                if self.paused:
+                    pause_process(proc)
+
+    def set_background(self, background: bool) -> None:
+        """Make this a background run, or a usual one, from now on."""
+        with self._guard:
+            self.background = background
+            if self._proc is not None:
+                set_background(self._proc, background)
 
     def pause(self) -> None:
         with self._guard:

@@ -167,7 +167,19 @@ def run_group(ids, timeout):
     }
 
 
+def lower_priority():
+    """Put this process, and so every program its tests start, at the priority the app gives its
+    background work. Windows gives such work nothing while anything above it uses every core, so a
+    test waiting for a preview copy would wait for as long as the other workers export."""
+    if sys.platform == "win32":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.SetPriorityClass(ctypes.c_void_p(kernel32.GetCurrentProcess()), 0x4000)
+
+
 def worker(number, tasks, results, timeout, base):
+    lower_priority()
     folder = Path(base) / f"worker-{number}"
     folder.mkdir(parents=True, exist_ok=True)
     for name in ("TMP", "TEMP", "TMPDIR"):

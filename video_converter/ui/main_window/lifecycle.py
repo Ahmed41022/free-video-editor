@@ -6,6 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ...i18n import tr
@@ -38,8 +39,22 @@ class LifecycleMixin:
     def dropEvent(self, event) -> None:
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
         if paths:
-            self.add_paths(paths)
             event.acceptProposedAction()
+            if any(path.is_dir() for path in paths):
+                # The questions about folders wait until the drop is over: the program the files
+                # come from stands still until then.
+                QTimer.singleShot(0, self, lambda: self._add_dropped(paths))
+            else:
+                self.add_paths(paths)
+
+    def _add_dropped(self, paths: list[Path]) -> None:
+        folders = [path for path in paths if path.is_dir()]
+        if self.closed:
+            return
+        if folders:
+            self.add_folders(folders, [path for path in paths if path not in folders])
+        else:  # gone since they were dropped
+            self.add_paths(paths)
 
     def closeEvent(self, event) -> None:
         if self.queue.busy and not self._restarting:

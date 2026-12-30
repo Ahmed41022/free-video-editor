@@ -181,6 +181,7 @@ class ExportingMixin:
                 4000)
 
     def _job_updated(self, job: Job) -> None:
+        self.proxies.set_background(not self.queue.busy)
         if job.state.finished and job.state.value == "Failed":
             self.statusBar().showMessage(
                 tr("Export failed: {name}", name=isolate(job.source.name)), 6000)

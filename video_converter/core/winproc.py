@@ -19,6 +19,7 @@ if sys.platform == "win32":
     _PID_LIST = 3  # JobObjectBasicProcessIdList
     _PROCESS_SET_QUOTA, _PROCESS_TERMINATE = 0x0100, 0x0001
     _PROCESS_SUSPEND_RESUME = 0x0800
+    _PROCESS_SET_INFORMATION = 0x0200
     _PROCESS_QUERY_LIMITED = 0x1000
     _PID_SLOTS = 64  # more processes than an ffmpeg and its launchers will ever be
 
@@ -108,6 +109,8 @@ if sys.platform == "win32":
         wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID
     ]
     _k32.QueryInformationJobObject.restype = wintypes.BOOL
+    _k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _k32.SetPriorityClass.restype = wintypes.BOOL
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.CloseHandle.restype = wintypes.BOOL
 
@@ -140,6 +143,17 @@ def physical_memory() -> int:
     if not _k32.GlobalMemoryStatusEx(ctypes.byref(status)):
         raise OSError("couldn't read the size of the memory")
     return status.ullTotalPhys
+
+
+def set_priority_class(pids: list[int], priority: int) -> None:
+    """Give the processes with these ids this priority class. Windows only."""
+    for pid in pids:
+        handle = _k32.OpenProcess(_PROCESS_SET_INFORMATION, False, pid)
+        if handle:
+            try:
+                _k32.SetPriorityClass(handle, priority)
+            finally:
+                _k32.CloseHandle(handle)
 
 
 def suspend_processes(pids: list[int]) -> list[int]:
