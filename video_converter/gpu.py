@@ -151,11 +151,12 @@ def _bitrate_args(encoder: str, kbps: int) -> list[str]:
 
 def encoder_args(
         encoder: str, crf: int, fps: float, level: Optional[str] = None,
-        kbps: Optional[int] = None) -> list[str]:
+        kbps: Optional[int] = None, on_card: bool = False) -> list[str]:
     """The ffmpeg video options for `encoder` at quality `crf`, for a video at `fps` frames a
     second. With a `level` such as "4.2" the video is H.264 High profile at that level (a
     phone-safe export); all three encoders take the level as its number, 42. With `kbps` the
-    picture gets that bitrate instead of a quality, to fit a file size."""
+    picture gets that bitrate instead of a quality, to fit a file size. `on_card` is for pictures
+    that come from the card's own memory."""
     args = (ENCODERS[encoder] if encoder in ENCODERS else HEVC_ENCODERS[encoder])(crf, fps)
     if kbps:
         kept, skip = [], False
@@ -167,6 +168,9 @@ def encoder_args(
             else:
                 kept.append(arg)
         args = [*kept, *_bitrate_args(encoder, kbps)]
+    if on_card:  # the pictures are in its memory already, and stay as they are
+        at = args.index("-pix_fmt")
+        del args[at:at + 2]
     if level:
         args += ["-profile:v", "high", "-level", str(round(float(level) * 10))]
     return args
@@ -208,6 +212,13 @@ def detect_encoders(ffmpeg: str, codec: str = "h264") -> tuple[str, ...]:
             "Hardware %sencoders that work: %s", "" if codec == "h264" else "H.265 ",
             ", ".join(_found[key]) or "none")
         return _found[key]
+
+
+def known_encoder(ffmpeg: str, codec: str = "h264") -> Optional[str]:
+    """What `best_encoder` found, without looking: None when nobody has asked yet (or while they
+    are waiting for the answer)."""
+    found = _found.get(ffmpeg if codec == "h264" else f"{ffmpeg}|{codec}")
+    return found[0] if found else None
 
 
 def forget_detection() -> None:

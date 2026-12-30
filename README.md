@@ -74,7 +74,12 @@ and so is the app: see **Arabic interface** below.
   [`video_converter/locales/ar.json`](video_converter/locales/ar.json); a new text only needs an entry there
 - Each file keeps its own settings; **Apply to all files** copies them to the rest (each keeps its own crop,
   trim, cuts, texts and subtitle file; the logo and the subtitle style are copied). Presets never touch the texts
-- Export queue that runs in the background with progress, time left, cancel and "show in folder"
+- Export queue that runs in the background with progress, time left, pause and resume, cancel and "show in folder".
+  A paused export uses no processor or graphics card time and carries on from the same frame, as long as the app
+  stays open
+- With an NVIDIA graphics card, exports that only crop, resize, cut, or change the speed or frame rate of an H.264 or
+  H.265 video are done by the card from start to end, and two exports run at once on a PC with 8 or more processor
+  threads and 16 GB of memory. Everything else works as before
 - Tells you when a newer version is out: once a day the app asks GitHub for the latest release (a plain request
   that sends nothing but the app's name and version) and shows a small bar with **Download** and **Not now**.
   Turn it off under **Help → Check for updates**

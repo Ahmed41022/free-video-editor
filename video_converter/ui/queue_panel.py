@@ -34,6 +34,8 @@ def status_text(job: Job) -> str:
         if tr(CPU_FALLBACK_NOTE) in job.note:
             parts.append(tr("the graphics card failed, trying the CPU"))
         return join_parts(parts)
+    if job.state is JobState.PAUSED:
+        return join_parts([job.state.label, f"{job.progress:.0%}"])
     if job.state is JobState.FAILED:
         return tr(
             "Failed: {error}",
@@ -67,6 +69,7 @@ def details_box(job: Job, parent: Optional[QWidget] = None) -> QMessageBox:
 class JobRow(QFrame):
     cancelRequested = Signal(int)
     detailsRequested = Signal(int)
+    pauseRequested = Signal()
 
     def __init__(self, job: Job, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -100,6 +103,8 @@ class JobRow(QFrame):
         self.open_button.setIcon(icons.icon("open"))
         self.open_button.setToolTip(tr("Show in folder"))
         self.open_button.clicked.connect(self._open)
+        self.pause_button = QToolButton()
+        self.pause_button.clicked.connect(self.pauseRequested)
         self.cancel_button = QToolButton()
         self.cancel_button.setIcon(icons.icon("close"))
         self.cancel_button.setToolTip(tr("Cancel"))
@@ -110,7 +115,8 @@ class JobRow(QFrame):
         actions_row = QHBoxLayout(actions)
         actions_row.setContentsMargins(0, 0, 0, 0)
         actions_row.setSpacing(4)
-        for button in (self.details_button, self.open_button, self.cancel_button):
+        for button in (self.details_button, self.open_button, self.pause_button,
+                       self.cancel_button):
             actions_row.addWidget(button)
         actions_row.addStretch(1)
         actions.setFixedWidth(
@@ -133,6 +139,14 @@ class JobRow(QFrame):
         self.details_button.setVisible(job.state is JobState.FAILED)
         self.open_button.setVisible(job.state is JobState.DONE)
         self.cancel_button.setVisible(not job.state.finished)
+        paused = job.state is JobState.PAUSED
+        self.pause_button.setVisible(paused or job.state is JobState.RUNNING)
+        icon = "play" if paused else "pause"
+        if self.pause_button.property("iconName") != icon:
+            self.pause_button.setProperty("iconName", icon)  # (a change of theme draws it again)
+            self.pause_button.setIcon(icons.icon(icon))
+            self.pause_button.setToolTip(
+                tr("Resume the whole queue") if paused else tr("Pause the whole queue"))
 
     def _open(self) -> None:
         if self.output and self.output.exists():
@@ -157,8 +171,16 @@ class QueuePanel(QFrame):
         header.addWidget(self.summary, 1)
         clear = QPushButton(tr("Clear finished"))
         clear.clicked.connect(self.clear_finished)
+        self.pause_button = QPushButton(tr("Pause"))
+        self.pause_button.setToolTip(
+            tr(
+                "Stop exporting for now, so the PC is free for something else. It carries on "
+                "from the same point, as long as the app stays open."))
+        self.pause_button.setEnabled(False)
+        self.pause_button.clicked.connect(self.toggle_pause)
         cancel_all = QPushButton(tr("Cancel all"))
         cancel_all.clicked.connect(self.queue.cancel_all)
+        header.addWidget(self.pause_button)
         header.addWidget(clear)
         header.addWidget(cancel_all)
         layout.addLayout(header)
@@ -188,10 +210,17 @@ class QueuePanel(QFrame):
             row = JobRow(job)
             row.cancelRequested.connect(self.queue.cancel)
             row.detailsRequested.connect(self.show_details)
+            row.pauseRequested.connect(self.toggle_pause)
             self.rows[job.id] = row
             self.list_layout.insertWidget(self.list_layout.count() - 1, row)
         row.update_job(job)
         self._update_summary()
+
+    def toggle_pause(self) -> None:
+        if self.queue.paused:
+            self.queue.resume()
+        else:
+            self.queue.pause()
 
     def show_details(self, job_id: int) -> None:
         job = next((j for j in self.queue.jobs if j.id == job_id), None)
@@ -207,6 +236,9 @@ class QueuePanel(QFrame):
 
     def _update_summary(self) -> None:
         jobs = self.queue.jobs
+        paused = self.queue.paused
+        self.pause_button.setText(tr("Resume") if paused else tr("Pause"))
+        self.pause_button.setEnabled(self.queue.busy)
         if not jobs:
             self.summary.setText(tr("Nothing in the queue."))
             return
@@ -215,7 +247,9 @@ class QueuePanel(QFrame):
         done = sum(j.state is JobState.DONE for j in jobs)
         failed = sum(j.state is JobState.FAILED for j in jobs)
         parts = []
-        if running:
+        if paused:
+            parts.append(tr("paused"))
+        elif running:
             parts.append(tr("exporting"))
         if waiting:
             parts.append(tr("{n} waiting", n=waiting))

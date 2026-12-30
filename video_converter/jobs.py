@@ -1,9 +1,11 @@
-"""A background export queue that runs one job at a time. Independent of any UI toolkit."""
+"""A background export queue: jobs run in order, two at once where that is faster, and can be
+paused. Independent of any UI toolkit."""
 
 from __future__ import annotations
 
 import itertools
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -11,8 +13,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
-from .core import ConversionCancelled, ConversionError, ConversionJob, MediaInfo, convert
-from .gpu import choose_encoder
+from .core import (
+    ConversionCancelled, ConversionError, ConversionJob, MediaInfo, PausableEvent, convert,
+    total_memory,
+)
+from .gpu import choose_encoder, known_encoder
 from .i18n import N_, tr
 from .project import OUTPUT_AUDIO, ClipSettings, describe, describe_join, output_file_for
 from .video import (
@@ -25,6 +30,7 @@ log = logging.getLogger(__name__)
 class JobState(Enum):
     QUEUED = N_("Queued")
     RUNNING = N_("Exporting")
+    PAUSED = N_("Paused")  # it had started, and carries on from there
     DONE = N_("Done")
     FAILED = N_("Failed")
     CANCELLED = N_("Cancelled")
@@ -64,7 +70,9 @@ class Job:
     note: str = ""  # something worth telling the user about how the export went
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
-    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    paused_at: Optional[float] = None  # while it is paused: since when
+    paused_seconds: float = 0.0  # how long it was paused before that
+    cancel_event: PausableEvent = field(default_factory=PausableEvent, repr=False)
     # Set for a joined export: every clip in order, starting with `source`.
     clips: list[Clip] = field(default_factory=list)
 
@@ -93,11 +101,21 @@ class Job:
         return reverse_memory(
             self.settings.edit, self.info, sound_only=sound_only) if self.info else 0
 
+    def working_seconds(self, now: Optional[float] = None) -> float:
+        """How long it has been worked on: the time since it started, less the time paused."""
+        if self.started_at is None:
+            return 0.0
+        end = self.finished_at or (now if now is not None else time.monotonic())
+        paused = self.paused_seconds
+        if self.paused_at is not None:
+            paused += end - self.paused_at
+        return max(end - self.started_at - paused, 0.0)
+
     def remaining_seconds(self, now: Optional[float] = None) -> Optional[float]:
         """Estimated time left, once there's enough progress to guess."""
         if self.state is not JobState.RUNNING or self.started_at is None or self.progress < 0.02:
             return None
-        elapsed = (now if now is not None else time.monotonic()) - self.started_at
+        elapsed = self.working_seconds(now)
         return max(elapsed * (1 - self.progress) / self.progress, 0.0)
 
 
@@ -147,6 +165,29 @@ def hardware_codec(edit: VideoEdit) -> str:
     return edit.output_format.codec
 
 
+# Two exports at once: while one starts, ends or waits for the disk the other goes on. Measured
+# with an RTX 4060 (2560x1600 recordings made phone-ready): 1.55 times as fast for clips of 8 s,
+# 1.23 for 60 s. Each can take over 1 GB and several cores: a small PC does one at a time.
+PAIR_MEMORY = 12e9
+PAIR_CORES = 8
+
+
+def pairs_allowed() -> bool:
+    """Whether this PC is big enough for two exports at once."""
+    return (os.cpu_count() or 1) >= PAIR_CORES and total_memory() >= PAIR_MEMORY
+
+
+def can_pair(ffmpeg: str, job: Job) -> bool:
+    """Whether `job` may run beside another: a video an NVIDIA card encodes. The processor's
+    encoders use every core by themselves, and what holds many frames in memory or takes several
+    passes on the processor stays alone. (Quick: the queue asks with its lock held.)"""
+    edit = job.settings.edit
+    return (
+        not job.clips and job.settings.output != OUTPUT_AUDIO and edit.use_gpu and not edit.reverse
+        and edit.stabilize == "off"
+        and (known_encoder(ffmpeg, hardware_codec(edit)) or "").endswith("_nvenc"))
+
+
 def _describe_for_log(job: Job) -> str:
     return (
         f"{job.title} ({job.summary}); graphics card: "
@@ -154,24 +195,30 @@ def _describe_for_log(job: Job) -> str:
 
 
 class JobQueue:
-    """Runs jobs in order on one worker thread.
+    """Runs jobs in order on worker threads: one at a time, or with `pair(job)` two at once when
+    it says yes to both (they still start in order).
 
-    `on_update(job)` is called from the worker thread whenever a job changes
+    While it is paused the job that was running stands still (its ffmpeg is frozen: it uses no
+    processor and carries on from the same frame) and no other one starts.
+
+    `on_update(job)` is called from the worker threads whenever a job changes
     (UI code should hand it over to its own thread).
     """
 
     def __init__(
             self, ffmpeg: str, on_update: Optional[Callable[[Job], None]] = None,
-            runner: Runner = run_job):
+            runner: Runner = run_job, pair: Optional[Callable[[Job], bool]] = None):
         self.ffmpeg = ffmpeg
         self.on_update = on_update or (lambda job: None)
         self.runner = runner
+        self.pair = pair
         self.jobs: list[Job] = []
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
-        self._worker: Optional[threading.Thread] = None
-        self._worker_running = False  # guarded by _lock; avoids racing a worker that is exiting
+        self._workers: list[threading.Thread] = []
+        self._working = 0  # guarded by _lock; avoids racing a worker that is exiting
         self._closed = False
+        self._paused = False
 
     def _notify(self, job: Job) -> None:
         # A broken listener must never stop the queue.
@@ -187,11 +234,11 @@ class JobQueue:
             if self._closed:
                 raise RuntimeError("The queue has been shut down.")
             self.jobs.append(job)
-            if not self._worker_running:
-                self._worker_running = True
-                self._worker = threading.Thread(
-                    target=self._work, name="export-queue", daemon=True)
-                self._worker.start()
+            if self._working < (2 if self.pair else 1):
+                self._working += 1
+                worker = threading.Thread(target=self._work, name="export-queue", daemon=True)
+                self._workers = [w for w in self._workers if w.is_alive()] + [worker]
+                worker.start()
             self._wake.notify_all()
         self._notify(job)
         return job
@@ -206,6 +253,7 @@ class JobQueue:
             if notify:
                 job.state = JobState.CANCELLED
                 job.finished_at = time.monotonic()
+                self._unpause_if_done()
                 self._wake.notify_all()
         if notify:
             self._notify(job)
@@ -213,6 +261,57 @@ class JobQueue:
     def cancel_all(self) -> None:
         for job in list(self.jobs):
             self.cancel(job.id)
+
+    @property
+    def paused(self) -> bool:
+        with self._lock:
+            return self._paused
+
+    def pause(self) -> None:
+        """Freeze the export that is running and start no other until `resume`. Does nothing when
+        there is nothing to export."""
+        with self._lock:
+            unfinished = [j for j in self.jobs if not j.state.finished]
+            if self._paused or self._closed or not unfinished:
+                return
+            self._paused = True
+            changed = [j for j in unfinished if j.state is JobState.RUNNING]
+            for job in changed:
+                job.state, job.paused_at = JobState.PAUSED, time.monotonic()
+                # (a pass that is only starting now is frozen as soon as it has)
+                job.cancel_event.pause()
+                log.info("Export %d paused at %.0f%%", job.id, job.progress * 100)
+        for job in changed or unfinished[:1]:
+            self._notify(job)
+
+    def resume(self) -> None:
+        """Carry on after `pause`."""
+        with self._lock:
+            if not self._paused:
+                return
+            self._paused = False
+            unfinished = [j for j in self.jobs if not j.state.finished]
+            changed = [j for j in unfinished if j.state is JobState.PAUSED]
+            for job in changed:
+                self._end_pause(job)
+                job.state = JobState.RUNNING
+                job.cancel_event.resume()
+                log.info("Export %d resumed", job.id)
+            self._wake.notify_all()
+        for job in changed or unfinished[:1]:
+            self._notify(job)
+
+    @staticmethod
+    def _end_pause(job: Job) -> None:
+        if job.paused_at is not None:
+            job.paused_seconds += time.monotonic() - job.paused_at
+            job.paused_at = None
+
+    def _unpause_if_done(self) -> None:
+        """With nothing left to export there is nothing to pause: what is added next starts. (The
+        lock is held.)"""
+        if all(j.state.finished for j in self.jobs):
+            self._paused = False
 
     def clear_finished(self) -> list[Job]:
         with self._lock:
@@ -242,18 +341,33 @@ class JobQueue:
         with self._lock:
             self._closed = True
             self._wake.notify_all()
-            worker = self._worker
-        if worker is not None:
-            worker.join(timeout)
+            workers = list(self._workers)
+        deadline = time.monotonic() + timeout
+        for worker in workers:
+            worker.join(max(deadline - time.monotonic(), 0.0))
 
     # ----- worker -------------------------------------------------------------
 
+    def _may_start(self, job: Job) -> bool:
+        """Whether `job`, the next in line, may start now. (The lock is held.)"""
+        if self._paused:
+            return False
+        running = [j for j in self.jobs if j.state in (JobState.RUNNING, JobState.PAUSED)]
+        if not running:
+            return True
+        return bool(self.pair) and len(running) < 2 and all(map(self.pair, [*running, job]))
+
     def _next_job(self) -> Optional[Job]:
         with self._lock:
-            job = next((j for j in self.jobs if j.state is JobState.QUEUED), None)
+            while True:
+                job = next((j for j in self.jobs if j.state is JobState.QUEUED), None)
+                if job is None or self._closed or self._may_start(job):
+                    break
+                # (which encoder works is only known a moment after the first export has started)
+                self._wake.wait(0.5 if self.pair else None)
             if job is None or self._closed:
                 # Idle: let the thread end; add() starts a new one when needed.
-                self._worker_running = False
+                self._working -= 1
                 self._wake.notify_all()
                 return None
             job.state = JobState.RUNNING
@@ -262,7 +376,7 @@ class JobQueue:
 
     @staticmethod
     def _log_finish(job: Job, state: JobState) -> None:
-        seconds = time.monotonic() - job.started_at if job.started_at is not None else 0.0
+        seconds = job.working_seconds()
         if state is JobState.DONE:
             log.info(
                 "Export %d finished in %.1f s: %s%s", job.id, seconds, job.output,
@@ -298,8 +412,10 @@ class JobQueue:
                 state = JobState.FAILED
             self._log_finish(job, state)
             with self._lock:
+                self._end_pause(job)  # cancelled while paused, or it was just done
                 job.state = state
                 job.finished_at = time.monotonic()
+                self._unpause_if_done()
                 if state is JobState.DONE:
                     job.progress = 1.0
                 self._wake.notify_all()

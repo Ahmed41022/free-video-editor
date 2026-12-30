@@ -6,7 +6,9 @@ import time
 import unittest
 from array import array
 from pathlib import Path
+from unittest import mock
 
+from video_converter import jobs as jobs_module
 from video_converter.core import (
     ConversionCancelled, ConversionError, MediaInfo, find_ffmpeg, probe_media,
 )
@@ -579,7 +581,7 @@ class RestartTests(QueueTestCase):
         queue = self.make_queue()
         queue.add(make_job())
         self.wait_all()
-        worker = queue._worker
+        worker = queue._workers[-1]
         worker.join(TIMEOUT)
         self.assertFalse(worker.is_alive())
 
@@ -678,7 +680,7 @@ class ShutdownTests(QueueTestCase):
         self.assertIs(running.state, JobState.CANCELLED)
         self.assertTrue(all(j.state is JobState.CANCELLED for j in pending))
         self.assertEqual(self.rec.order, [running.id])
-        self.assertFalse(queue._worker.is_alive())
+        self.assertFalse(queue._workers[-1].is_alive())
         self.assertFalse(queue.busy)
 
     def test_add_after_shutdown_raises(self):
@@ -721,8 +723,8 @@ class ShutdownTests(QueueTestCase):
         self.assertTrue(started.wait(TIMEOUT))
         queue.shutdown(timeout=0.1)  # returns after the join timeout
         release.set()
-        queue._worker.join(TIMEOUT)
-        self.assertFalse(queue._worker.is_alive())
+        queue._workers[-1].join(TIMEOUT)
+        self.assertFalse(queue._workers[-1].is_alive())
         self.assertTrue(job.state.finished)
 
     def test_a_job_finished_before_shutdown_keeps_its_state(self):
@@ -732,6 +734,128 @@ class ShutdownTests(QueueTestCase):
         queue.shutdown()
         self.assertIs(done.state, JobState.DONE)
         self.assertFalse(done.cancel_event.is_set())
+
+
+class PairTests(unittest.TestCase):
+    """Two exports at once, when `pair` agrees to both."""
+
+    def setUp(self):
+        self.rec = Recorder()
+        self.together = {"a.mp4", "b.mp4", "c.mp4", "d.mp4"}  # files that may share
+        self.queue = JobQueue(
+            "f", on_update=self.rec.on_update, runner=self.rec.runner,
+            pair=lambda job: job.source.name in self.together)
+        self.addCleanup(self.queue.shutdown)
+        self.addCleanup(lambda: [gate.set() for gate in self.rec.block.values()])
+
+    def add(self, *names):
+        jobs = [make_job(f"{name}.mp4") for name in names]
+        for job in jobs:
+            self.rec.block[job.id] = threading.Event()
+        for job in jobs:
+            self.queue.add(job)
+        return jobs
+
+    def started(self, job, seconds=TIMEOUT):
+        return self.rec.started_event(job.id).wait(seconds)
+
+    def release(self, job):
+        self.rec.block[job.id].set()
+
+    def test_two_run_and_the_third_waits_for_a_place(self):
+        a, b, c = self.add("a", "b", "c")
+        self.assertTrue(self.started(a) and self.started(b))
+        self.assertFalse(self.started(c, 0.7))
+        self.release(b)
+        self.assertTrue(self.started(c))
+        for job in (a, c):
+            self.release(job)
+        self.assertTrue(self.queue.wait(TIMEOUT))
+        self.assertEqual(self.rec.max_active, 2)
+        self.assertEqual([job.state for job in (a, b, c)], [JobState.DONE] * 3)
+
+    def test_one_that_must_be_alone_waits_its_turn_and_nobody_passes_it(self):
+        a, alone, b = self.add("a", "alone", "b")
+        self.assertTrue(self.started(a))
+        self.assertFalse(self.started(alone, 0.7) or self.started(b, 0.1))
+        self.release(a)
+        self.assertTrue(self.started(alone))
+        self.assertFalse(self.started(b, 0.7))
+        self.release(alone)
+        self.assertTrue(self.started(b))
+        self.release(b)
+        self.assertTrue(self.queue.wait(TIMEOUT))
+        self.assertEqual(self.rec.max_active, 1)
+
+    def test_the_second_joins_once_it_is_known_that_it_can(self):
+        self.together.clear()
+        a, b = self.add("a", "b")
+        self.assertTrue(self.started(a))
+        self.assertFalse(self.started(b, 0.3))
+        self.together.update(("a.mp4", "b.mp4"))  # the search for the card has ended
+        self.assertTrue(self.started(b))
+
+    def test_pausing_stops_both_and_resuming_starts_both(self):
+        a, b, c = self.add("a", "b", "c")
+        self.assertTrue(self.started(a) and self.started(b))
+        self.queue.pause()
+        self.assertEqual(
+            [a.state, b.state, c.state], [JobState.PAUSED, JobState.PAUSED, JobState.QUEUED])
+        self.assertIs(self.rec.states_of(b.id)[-1], JobState.PAUSED)
+        self.queue.cancel(a.id)
+        self.assertFalse(self.started(c, 0.7))  # there is a place, but the queue is paused
+        self.queue.resume()
+        self.assertIs(self.rec.states_of(b.id)[-1], JobState.RUNNING)
+        self.assertTrue(self.started(c))
+
+    def test_closing_ends_both(self):
+        a, b, c = self.add("a", "b", "c")
+        self.assertTrue(self.started(a) and self.started(b))
+        self.queue.shutdown(TIMEOUT)
+        self.assertEqual([job.state for job in (a, b, c)], [JobState.CANCELLED] * 3)
+        self.assertFalse(any(worker.is_alive() for worker in self.queue._workers))
+
+    def test_many_added_at_odd_moments_all_run_once(self):
+        self.queue.pair = lambda job: job.id % 5 != 0
+        jobs = []
+        for n in range(60):
+            jobs.append(self.queue.add(make_job(f"{n}.mp4")))
+            if n % 7 == 0:
+                self.assertTrue(self.queue.wait(TIMEOUT))
+        self.assertTrue(self.queue.wait(TIMEOUT))
+        self.assertEqual(sorted(self.rec.calls.values()), [1] * 60)
+        self.assertLessEqual(self.rec.max_active, 2)
+
+
+class CanPairTests(unittest.TestCase):
+
+    def can(self, known="h264_nvenc", clips=(), output=None, **edit):
+        settings = ClipSettings(edit=VideoEdit(**edit))
+        if output:
+            settings.output = output
+        job = Job(Path("a.mp4"), settings, clips=list(clips))
+        with mock.patch.object(jobs_module, "known_encoder", return_value=known):
+            return jobs_module.can_pair("f", job)
+
+    def test_only_videos_an_nvidia_card_encodes(self):
+        self.assertTrue(self.can())
+        self.assertTrue(self.can(brightness=0.1, aspect=None))
+        for known in (None, "h264_qsv", "h264_amf"):
+            self.assertFalse(self.can(known=known))
+        self.assertFalse(self.can(use_gpu=False))
+        self.assertFalse(self.can(output=OUTPUT_AUDIO))
+
+    def test_heavy_ones_stay_alone(self):
+        self.assertFalse(self.can(reverse=True))
+        self.assertFalse(self.can(stabilize="light"))
+        self.assertFalse(self.can(clips=[Clip(Path("a.mp4"), ClipSettings())]))
+
+    def test_a_small_pc_does_one_at_a_time(self):
+        for cores, memory, expected in ((24, 32e9, True), (4, 32e9, False), (24, 8e9, False),
+                                        (24, 0, False), (None, 32e9, False)):
+            with mock.patch.object(jobs_module.os, "cpu_count", return_value=cores), \
+                    mock.patch.object(jobs_module, "total_memory", return_value=memory):
+                self.assertIs(jobs_module.pairs_allowed(), expected)
 
 
 class UpdateCallbackRobustnessTests(unittest.TestCase):

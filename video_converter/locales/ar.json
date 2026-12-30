@@ -840,5 +840,12 @@
     "many": "إضافة {n} ملفًا",
     "other": "إضافة {n} ملف",
     "zero": "إضافة"
-  }
+  },
+  "Paused": "متوقف مؤقتًا",
+  "paused": "متوقف مؤقتًا",
+  "Pause": "إيقاف مؤقت",
+  "Resume": "متابعة",
+  "Stop exporting for now, so the PC is free for something else. It carries on from the same point, as long as the app stays open.": "أوقف التصدير الآن ليتفرغ الجهاز لشيء آخر. يتابع من النقطة نفسها ما دام التطبيق مفتوحًا.",
+  "Pause the whole queue": "إيقاف القائمة كلها مؤقتًا",
+  "Resume the whole queue": "متابعة القائمة كلها"
 }
