@@ -177,19 +177,23 @@ class RealPauseTests(unittest.TestCase):
             ], check=True)
 
     def frames(self, path):
-        """A checksum of every picture and of the sound."""
-        return subprocess.run(
+        """When each picture is shown, and a checksum of every piece of the sound."""
+        text = subprocess.run(
             [FFMPEG, "-v", "error", "-i",
-             str(path), "-f", "framemd5", "-"], check=True, capture_output=True).stdout
+             str(path), "-f", "framemd5", "-"], check=True, capture_output=True, text=True).stdout
+        lines = [line.split(",") for line in text.splitlines() if not line.startswith("#")]
+        return [line[2] for line in lines
+                if line[0] == "0"], [line[2:] for line in lines if line[0] == "1"]
 
     def likeness(self, a, b):
+        """How alike the two videos are at the picture where they differ most (1 = the same)."""
         text = subprocess.run(
             [
-                FFMPEG, "-hide_banner", "-i",
+                FFMPEG, "-v", "error", "-i",
                 str(a), "-i",
-                str(b), "-lavfi", "[0:v][1:v]ssim", "-f", "null", "-"
-            ], check=True, capture_output=True, text=True).stderr
-        return float(re.search(r"All:([\d.]+)", text)[1])
+                str(b), "-lavfi", "[0:v][1:v]ssim=stats_file=-", "-f", "null", "-"
+            ], check=True, capture_output=True, text=True).stdout
+        return min(float(value) for value in re.findall(r"All:([\d.]+)", text))
 
     def export(self, settings, name, pauses=0):
         folder = self.tmp / name
@@ -215,16 +219,19 @@ class RealPauseTests(unittest.TestCase):
         self.assertEqual([p.name for p in folder.iterdir()], [job.output.name])
         return job
 
-    def compare(self, settings, name, exactly=True):
+    def compare(self, settings, name):
+        """Export with and without pauses. Not one picture may be missing, late or different to
+        the eye, nor any of the sound. (The pictures are not compared byte by byte: x264 doesn't
+        always make the same ones twice on a small PC. On GitHub's 4 cores 9 of 14 exports without
+        a pause differed a little from the first, just like the paused ones.)"""
         whole = self.export(settings, f"{name}-whole")
         paused = self.export(settings, f"{name}-paused", pauses=3)
         self.assertGreater(paused.paused_seconds, 0.7)
         before, after = self.frames(whole.output), self.frames(paused.output)
-        if exactly:
-            self.assertEqual(before, after)
-        else:
-            self.assertEqual(before.count(b"\n"), after.count(b"\n"))
-            self.assertGreater(self.likeness(whole.output, paused.output), 0.98)
+        self.assertEqual(len(before[0]), 240)
+        self.assertEqual(before, after)
+        # (a video that is one picture late gets 0.92)
+        self.assertGreater(self.likeness(whole.output, paused.output), 0.95)
 
     def test_a_paused_export_makes_the_same_video(self):
         self.compare(ClipSettings(edit=VideoEdit(use_gpu=False, fit="blur")), "one")
@@ -233,17 +240,11 @@ class RealPauseTests(unittest.TestCase):
         self.compare(ClipSettings(edit=VideoEdit(use_gpu=False, normalize=True)), "loud")
 
     def test_every_pass_for_a_file_size_can_be_paused(self):
-        # (x264's two passes don't always give exactly the same pictures on a small PC, paused or
-        # not: on GitHub's 4 cores 9 of 14 exports differed a little from the first, both ways)
         self.compare(
-            ClipSettings(edit=VideoEdit(use_gpu=False, normalize=True, target_mb=1.5)), "passes",
-            exactly=False)
+            ClipSettings(edit=VideoEdit(use_gpu=False, normalize=True, target_mb=1.5)), "passes")
 
     def test_a_stabilized_export_can_be_paused(self):
-        # (the stabilizer never makes exactly the same pictures twice, paused or not)
-        self.compare(
-            ClipSettings(edit=VideoEdit(use_gpu=False, stabilize="light")), "steady",
-            exactly=False)
+        self.compare(ClipSettings(edit=VideoEdit(use_gpu=False, stabilize="light")), "steady")
 
     def test_a_paused_export_that_is_cancelled_leaves_nothing_behind(self):
         folder = self.tmp / "cancelled"
