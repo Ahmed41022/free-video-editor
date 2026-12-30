@@ -134,7 +134,7 @@ def draft_command(ffmpeg: str, source: Path, output: Path, info: MediaInfo) -> l
     ]
 
 
-def spare_frames(ffmpeg: str, source: Path, info: MediaInfo) -> bool:
+def spare_frames(ffmpeg: str, source: Path, info: MediaInfo, background: bool = True) -> bool:
     """Whether the frames that no other frame is built on can be left undecoded and still leave
     the copy its PROXY_FPS. In most 60 fps videos every other frame is like that, and leaving them
     out makes the same copy in 30% less time; where too few would be left, the copy would stutter.
@@ -148,7 +148,7 @@ def spare_frames(ffmpeg: str, source: Path, info: MediaInfo) -> bool:
         str(source), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "null", "-"
     ]
     try:
-        result = run_tracked(cmd, 15, text=True, background=True)
+        result = run_tracked(cmd, 15, text=True, background=background)
     except (ConversionError, ConversionCancelled, subprocess.TimeoutExpired):
         return False
     counts = re.findall(r"frame=\s*(\d+)", result.stderr or "")
@@ -188,11 +188,12 @@ class _Job:
     """One copy: waiting for its turn (never started), running, or paused part-way."""
 
     def __init__(
-            self, key: Hashable, source: Path, info: MediaInfo, target: Path, draft: bool = False):
+            self, key: Hashable, source: Path, info: MediaInfo, target: Path, draft: bool = False,
+            background: bool = True):
         self.key, self.source, self.info, self.target = key, source, info, target
         self.draft = draft  # make a draft first
         # set to stop it; it also freezes and releases the run, which gives way to the playback
-        self.cancel = PausableEvent(background=True)
+        self.cancel = PausableEvent(background)
         self.state = WAITING
         self.paused_order = 0  # when it was paused, counted (a clock can tie)
         self.timer: Optional[threading.Timer] = None  # drops it if it stays paused too long
@@ -231,6 +232,7 @@ class ProxyMaker:
         self._parked: set[Hashable] = set()
         self._threads: list[threading.Thread] = []
         self._closed = False
+        self._background_runs = True  # see set_background
         self._counter = 0
         self._pauses = itertools.count(1)  # numbers the pauses; only used with the lock held
 
@@ -243,7 +245,7 @@ class ProxyMaker:
             self._counter += 1
             target = self.folder / f"preview-{self._counter}.mp4"
             draft = draft and self.on_draft is not None and needs_draft(info)
-            self._jobs[key] = _Job(key, source, info, target, draft)
+            self._jobs[key] = _Job(key, source, info, target, draft, self._background_runs)
         self._balance()
         return True
 
@@ -268,6 +270,16 @@ class ProxyMaker:
         with self._lock:
             self._front, self._hold = key, hold
         self._balance()
+
+    def set_background(self, background: bool) -> None:
+        """Whether the copies give way to everything else that wants the processor, as they do at
+        first: the video being played needs it more. While an export runs they mustn't, because
+        it can use every core for as long as it takes and the copies would stand still."""
+        with self._lock:
+            if background != self._background_runs:
+                self._background_runs = background
+                for job in self._jobs.values():
+                    job.cancel.set_background(background)
 
     def park(self, key: Hashable, parked: bool = True) -> None:
         """Freeze `key`'s copy and keep it frozen, whatever else is going on, until it is parked
@@ -422,7 +434,7 @@ class ProxyMaker:
 
     def _make(
             self, key: Hashable, source: Path, info: MediaInfo, target: Path,
-            cancel: threading.Event, draft: bool = False) -> None:
+            cancel: PausableEvent, draft: bool = False) -> None:
         if draft:
             self._make_draft(key, source, info, target, cancel)
         if cancel.is_set():
@@ -436,7 +448,7 @@ class ProxyMaker:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             log.info("Making a smooth preview of %s (%sx%s)", source.name, info.width, info.height)
-            skip_spare = spare_frames(self.ffmpeg, source, info)
+            skip_spare = spare_frames(self.ffmpeg, source, info, cancel.background)
             run_ffmpeg(
                 proxy_command(self.ffmpeg, source, part, info, skip_spare), part, info.duration,
                 progress, cancel)

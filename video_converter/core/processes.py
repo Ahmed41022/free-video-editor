@@ -12,12 +12,14 @@ from typing import Optional
 from ..i18n import tr
 from .errors import ConversionError
 from .winproc import (
-    _NO_WINDOW, ProcessJob, physical_memory, resume_processes, suspend_processes, working_set,
+    _NO_WINDOW, ProcessJob, physical_memory, resume_processes, set_priority_class,
+    suspend_processes, working_set,
 )
 
 log = logging.getLogger(__name__)
 
 BELOW_NORMAL_PRIORITY = 0x4000  # Windows' BELOW_NORMAL_PRIORITY_CLASS
+NORMAL_PRIORITY = 0x20  # and its NORMAL_PRIORITY_CLASS
 BACKGROUND_NICENESS = 5  # about the same elsewhere
 
 
@@ -48,7 +50,22 @@ def start_process(cmd: list[str], background: bool = False, **kwargs) -> subproc
         job.close()
         job = None
     proc.fve_job = job  # type: ignore[attr-defined]
+    proc.fve_background = background  # type: ignore[attr-defined]
     return proc
+
+
+def set_background(proc: subprocess.Popen, background: bool) -> None:
+    """Make `proc`, started with `start_process`, a background process or a usual one from now on.
+    Only on Windows, where a background process gets nothing at all while others use every
+    processor core. Elsewhere it still gets a share, and may not be given more of it later."""
+    if getattr(proc, "fve_background", background) == background or proc.poll() is not None:
+        return
+    proc.fve_background = background  # type: ignore[attr-defined]
+    if sys.platform == "win32":
+        job: Optional[ProcessJob] = getattr(proc, "fve_job", None)
+        set_priority_class(
+            (job.pids() if job is not None else []) or [proc.pid],
+            BELOW_NORMAL_PRIORITY if background else NORMAL_PRIORITY)
 
 
 def _descendants(pid: int) -> list[int]:

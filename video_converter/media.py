@@ -59,6 +59,10 @@ def thumbnail_times(duration: float, count: int) -> list[float]:
     return [slot * (i + 0.5) for i in range(count)]
 
 
+# The thumbnails and the waveform are read at the usual priority. They are short work, and below it
+# an export that keeps every processor core busy leaves them nothing: the thumbnails of a 20 s clip
+# weren't there after 17 s, instead of 6. (Smooth copies take long, and do run below it: proxy.py.)
+
 # Seeks handled by one ffmpeg run. Starting ffmpeg costs about a third of a second on Windows, so
 # sharing a run saves most of the time; each input keeps a decoder in memory, so batches stay
 # small.
@@ -92,7 +96,7 @@ def _thumbnail_run(
         ]
     try:
         # A failed seek makes ffmpeg exit with an error but the other files are still good.
-        run_tracked(cmd, timeout, registry, background=True)
+        run_tracked(cmd, timeout, registry)
     except subprocess.TimeoutExpired:
         log.warning("Reading thumbnails of %s took longer than %.0f s", source.name, timeout)
         return False
@@ -210,8 +214,7 @@ def extract_waveform(
             str(source), "-map", "0:a:0", "-ac", "1", "-ar",
             str(rate), "-f", "s16le", "-acodec", "pcm_s16le", "-"
         ],
-        waveform_timeout(duration) if timeout is None else timeout, registry, background=True,
-    )
+        waveform_timeout(duration) if timeout is None else timeout, registry)
     if result.returncode != 0 or not result.stdout:
         return []
     data = result.stdout[:len(result.stdout) // 2 * 2]

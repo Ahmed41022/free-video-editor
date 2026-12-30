@@ -100,7 +100,6 @@ class KeyframeThumbnailTests(FolderCase):
 
         def watch(cmd, *args, **kwargs):
             seen.append(("nokey" in cmd, cmd.count("-i")))
-            self.assertTrue(kwargs.get("background"), "reading thumbnails should give way")
             return real(cmd, *args, **kwargs)
 
         with mock.patch.object(media, "run_tracked", side_effect=watch):
@@ -185,6 +184,51 @@ class BackgroundTests(unittest.TestCase):
                     run_ffmpeg(cmd, out, 0.2, None, event)
                     self.assertIs(start.call_args.kwargs["background"], expected)
 
+    @unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
+    def test_an_export_does_not_hold_up_the_thumbnails_and_the_waveform(self):
+        # Below the usual priority they got nothing done while an export used every core (3.2.0).
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "clip.mp4"
+            make_video(source, seconds=2)
+            with mock.patch("video_converter.procs.start_process", wraps=start_process) as start:
+                self.assertTrue(extract_thumbnails(FFMPEG, source, Path(tmp) / "exact", 2.0))
+                self.assertTrue(
+                    extract_thumbnails(FFMPEG, source,
+                                       Path(tmp) / "quick", 2.0, count=2))
+                self.assertTrue(media.extract_waveform(FFMPEG, source, 2.0))
+            self.assertGreaterEqual(start.call_count, 4)
+            for call in start.call_args_list:
+                self.assertFalse(call.kwargs["background"], call.args[0])
+
+    WAIT_AND_SAY = "import sys; sys.stdin.readline()\n" + SAY_PRIORITY
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows starves background processes")
+    def test_a_run_can_become_a_usual_one_and_a_background_one_again(self):
+        for changes, expected in (((False, ), 0x20), ((False, True), 0x4000), ((), 0x4000)):
+            with self.subTest(changes=changes):
+                event = PausableEvent(background=True)
+                proc = start_process(
+                    [sys.executable, "-c", self.WAIT_AND_SAY], background=True,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                event.attach(proc)
+                for background in changes:
+                    event.set_background(background)
+                out, _ = proc.communicate("go\n", timeout=TIMEOUT)
+                proc.fve_job.close()
+                self.assertEqual(int(out), expected)
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows starves background processes")
+    def test_a_change_made_while_the_run_was_starting_is_not_lost(self):
+        event = PausableEvent(background=True)
+        proc = start_process(
+            [sys.executable, "-c", self.WAIT_AND_SAY], background=True, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, text=True)
+        event.set_background(False)
+        event.attach(proc)
+        out, _ = proc.communicate("go\n", timeout=TIMEOUT)
+        proc.fve_job.close()
+        self.assertEqual(int(out), 0x20)
+
 
 # ----- the draft and the copy ------------------------------------------------------------------
 
@@ -263,6 +307,32 @@ class DraftTests(FolderCase):
             maker.request("a", self.source, self.info, draft=False)
         self.assertTrue(done.wait(TIMEOUT))
         self.assertEqual(drafts, [])
+
+    def test_the_copies_give_way_or_not_as_told_the_running_one_too(self):
+        started, go_on = threading.Event(), threading.Event()
+        seen = []
+
+        def run(cmd, output, duration, progress, cancel):
+            seen.append(cancel)
+            started.set()
+            go_on.wait(TIMEOUT)
+            output.write_bytes(b"x")
+
+        maker, _, done = self.maker()
+        with mock.patch.object(proxy, "run_ffmpeg", run), \
+                mock.patch.object(proxy, "spare_frames", return_value=False):
+            maker.request("a", self.source, self.info)
+            self.assertTrue(started.wait(TIMEOUT))
+            self.assertTrue(seen[0].background)
+            maker.set_background(False)
+            self.assertFalse(seen[0].background)
+            maker.request("b", self.source, self.info)  # one asked for from now on
+            self.assertFalse(maker._jobs["b"].cancel.background)
+            maker.set_background(True)
+            self.assertTrue(seen[0].background and maker._jobs["b"].cancel.background)
+            go_on.set()
+            self.assertTrue(done.wait(TIMEOUT))
+            self.assertTrue(pump(TIMEOUT, lambda: not maker.active("b")))
 
     def test_a_draft_that_fails_does_not_stop_the_copy(self):
         drafts = []
@@ -370,6 +440,24 @@ class WindowTests(FolderCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(gate.set)
         return gate, read
+
+    def test_previews_only_give_way_while_nothing_is_exported(self):
+        from video_converter.jobs import Job
+        go_on = threading.Event()
+        self.addCleanup(go_on.set)
+
+        def runner(ffmpeg, job, progress):
+            go_on.wait(TIMEOUT)
+            raise ConversionError("it ends badly, which is an end too")
+
+        self.window.queue.runner = runner
+        self.assertTrue(self.window.proxies._background_runs)
+        for _ in range(2):
+            self.window.queue.add(Job(self.files[0], ClipSettings(), self.tmp))
+        self.assertTrue(pump(TIMEOUT, lambda: not self.window.proxies._background_runs))
+        go_on.set()
+        self.assertTrue(pump(TIMEOUT, lambda: self.window.proxies._background_runs))
+        self.assertFalse(self.window.queue.busy)
 
     def test_a_file_can_be_played_and_edited_before_its_pictures_are_read(self):
         thumbs, _ = self.hold("extract_thumbnails")
