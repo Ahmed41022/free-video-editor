@@ -82,6 +82,23 @@ def build_filter_graph(
         f"[blurred{tag}][front{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{out}")
 
 
+def tempo_filters(edit: VideoEdit, info: MediaInfo, fps: Optional[float | Fraction]) -> list[str]:
+    """The filters for the speed and for the steady frame rate `fps`, when there is one."""
+    speed = clamp_speed(edit.speed)
+    filters = []
+    # A faster clip would otherwise have more frames per second than its source.
+    rate = fps or (native_rate(info.fps) if speed != 1.0 and info.fps else None)
+    if speed != 1.0:
+        # The sped-up frames sit exactly half way between two slots of the output rate (every
+        # other frame at 2x), and which way the fps filter rounds those ties changes at every
+        # cut. A quarter of an output frame later puts each one clearly in a slot.
+        nudge = f"+{0.25 / float(rate):.6f}/TB" if rate else ""
+        filters.append(f"setpts=PTS/{speed:.6g}{nudge}")
+    if rate:
+        filters.append(f"fps={_rate_text(rate)}")
+    return filters
+
+
 @dataclass
 class ClipGraph:
     """The filters for one input of an export."""
@@ -132,16 +149,7 @@ def clip_graph(
             tempo.append(
                 f"vidstabtransform=input={transforms}:smoothing={strength[1]}:optzoom=1:"
                 "interpol=bicubic")
-        # A faster clip would otherwise have more frames per second than its source.
-        rate = fps or (native_rate(info.fps) if speed != 1.0 and info.fps else None)
-        if speed != 1.0:
-            # The sped-up frames sit exactly half way between two slots of the output rate (every
-            # other frame at 2x), and which way the fps filter rounds those ties changes at every
-            # cut. A quarter of an output frame later puts each one clearly in a slot.
-            nudge = f"+{0.25 / float(rate):.6f}/TB" if rate else ""
-            tempo.append(f"setpts=PTS/{speed:.6g}{nudge}")
-        if rate:
-            tempo.append(f"fps={_rate_text(rate)}")
+        tempo += tempo_filters(edit, info, fps)
         if tempo:
             filters.append(f"{timed}{','.join(tempo)}[tempo{tag}]")
             timed = f"[tempo{tag}]"

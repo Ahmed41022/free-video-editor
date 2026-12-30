@@ -16,6 +16,7 @@ from ..output import (
 )
 from ..sound import Loudness, master_filters, music_args
 from ..timing import Segment, clamp_speed, frame_margin, relative, select_filters
+from .card import OnCard, card_filters, card_input_args
 from .edit import STABILIZE, VideoEdit
 from .filters import clip_graph, rotation_args
 from .geometry import plan_geometry
@@ -40,13 +41,14 @@ def big_picture(info: Optional[MediaInfo]) -> bool:
 
 def input_args(
         segments: list[Segment], source: Path, info: Optional[MediaInfo] = None,
-        upright: bool = False) -> list[str]:
+        upright: bool = False, card: Optional[list[str]] = None) -> list[str]:
     """Seek straight to the first kept part and stop reading after the last one. With `upright` an
     input whose picture is stored turned (a phone video) is opened as stored; see `rotation_args`.
-    A big picture is decoded with a few threads (see BIG_PICTURE)."""
+    A big picture is decoded with a few threads (see BIG_PICTURE), and `card` holds the
+    options that have the graphics card decode instead (see `card_input_args`)."""
+    threads = ["-threads", str(DECODER_THREADS)] if big_picture(info) else []
     return [
-        *(rotation_args(info) if upright and info else []),
-        *(["-threads", str(DECODER_THREADS)] if big_picture(info) else []),
+        *(rotation_args(info) if upright and info else []), *(card or threads),
         *trim_args(segments[0][0], segments[-1][1]), "-i",
         str(source)
     ]
@@ -142,7 +144,8 @@ def video_codec_args(
         # Only H.264 gets a level here: the cards refuse an H.265 one ("Invalid Level") for a
         # changing rate.
         args = encoder_args(
-            encoder, crf, float(card_rate), level if codec == "h264" else None, kbps)
+            encoder, crf, float(card_rate), level if codec == "h264" else None, kbps,
+            isinstance(encoder, OnCard))
         return [*args, *((rate or _KEEP_TIMES) if "-r" not in args else []), *_FASTSTART]
     number = "1" if first_pass else "2"
     bitrate = [*rate, "-b:v", f"{kbps}k"]
@@ -199,7 +202,8 @@ def video_command(
 
     With a `fit` the picture is encoded at its bitrate; on the CPU that takes two passes, and
     `first_pass` is the command for the first (the picture only, thrown away). A GIF has its own
-    two commands (see `gif_command`), where `first_pass` makes the palette."""
+    two commands (see `gif_command`), where `first_pass` makes the palette. An `encoder` that is an
+    `OnCard` has the whole picture done by the card (see card.py)."""
     edit = job.edit
     if edit.output_format.codec == "gif":
         return gif_command(ffmpeg, job, info, transforms, first_pass)
@@ -208,14 +212,15 @@ def video_command(
         raise no_segments_error()
     rate = edit_rate(edit, info)
     music = None if first_pass else music_path(edit)
+    card = isinstance(encoder, OnCard)
     has_voice = info.has_audio and not edit.mute
     # The sound goes on to the final mix when there is music or a loudness to apply to it.
     mastered = (has_voice
                 or bool(music)) and (bool(music) or (edit.normalize and loudness is not None))
     graph = clip_graph(
         0, edit, info, segments, audio=not first_pass, fps=rate, transforms=transforms,
-        a_out="[voice]" if mastered else "[a]")
-    filters = list(graph.filters)
+        a_out="[voice]" if mastered else "[a]", picture=not card)
+    filters = [*(card_filters(edit, info, segments, rate) if card else []), *graph.filters]
     if music and graph.duration is None:
         raise music_length_error()
     if mastered and not first_pass:
@@ -225,8 +230,9 @@ def video_command(
     cmd = [
         ffmpeg, *_HEAD,
         *(["-filter_complex_threads", str(FILTER_THREADS)] if big_picture(info) else []),
-        *input_args(segments, job.source, info), *(music_args(music) if music else []),
-        "-filter_complex", ";".join(filters), "-map", "[v]"
+        *input_args(
+            segments, job.source, info, card=card_input_args(edit, info) if card else None),
+        *(music_args(music) if music else []), "-filter_complex", ";".join(filters), "-map", "[v]"
     ]
     if graph.has_audio or music:
         cmd += ["-map", "[a]", *audio_codec_args(edit, bool(rate), fit.audio_kbps if fit else 0)]

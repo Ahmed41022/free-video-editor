@@ -276,26 +276,31 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
 
     def test_when_the_cpu_fails_too_the_error_is_the_cpus(self):
-        errors = [ConversionError("card said no"), ConversionError("cpu said no")]
+        # The card alone, the card with the processor reading the video, and the processor alone.
+        errors = [ConversionError(f"{who} said no") for who in ("card", "encoder", "cpu")]
         with mock.patch("video_converter.video.export.run_ffmpeg", side_effect=errors) as run:
             with self.assertRaisesRegex(ConversionError, "cpu said no"):
                 convert_video(
                     FFMPEG, VideoJob(self.source, self.tmp / "x.mp4", VideoEdit()),
                     encoder="h264_nvenc")
-        self.assertEqual(run.call_count, 2)
-        first, second = (call.args[0] for call in run.call_args_list)
-        self.assertEqual(after(first, "-c:v"), "h264_nvenc")
-        self.assertEqual(after(second, "-c:v"), "libx264")
+        self.assertEqual(run.call_count, 3)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(["-hwaccel" in cmd for cmd in commands], [True, False, False])
+        self.assertEqual(
+            [after(cmd[cmd.index("-map"):], "-c:v") for cmd in commands],
+            ["h264_nvenc", "h264_nvenc", "libx264"])
 
     def test_the_retry_is_the_same_job(self):
         with mock.patch("video_converter.video.export.run_ffmpeg",
-                        side_effect=[ConversionError("x"), Path("out.mp4")]) as run:
+                        side_effect=[ConversionError("x"), ConversionError("y"),
+                                     Path("out.mp4")]) as run:
             convert_video(
                 FFMPEG, VideoJob(self.source, self.tmp / "x.mp4", VideoEdit(crf=18, speed=2.0)),
                 encoder="h264_nvenc")
-        first, second = (call.args[0] for call in run.call_args_list)
+        # (what the card does by itself is compared in test_card.py)
+        alone, first, second = (call.args[0] for call in run.call_args_list)
         self.assertEqual(after(first, "-filter_complex"), after(second, "-filter_complex"))
-        self.assertEqual(first[-1], second[-1])
+        self.assertEqual({alone[-1], first[-1]}, {second[-1]})
         self.assertEqual(after(second, "-crf"), "18")
 
     def test_cancelling_before_the_first_try_leaves_nothing(self):

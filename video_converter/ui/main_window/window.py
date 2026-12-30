@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -12,7 +13,7 @@ from PySide6.QtGui import QUndoStack
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from ... import APP_NAME, __version__, tempclean, updates
-from ...jobs import JobQueue
+from ...jobs import JobQueue, can_pair, pairs_allowed
 from ...procs import DaemonPool, ProcessRegistry
 from ...proxy import ProxyMaker
 from ..player import Player
@@ -129,7 +130,9 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
             UNDO_LIMIT)  # steps hold copies of settings: don't keep them forever
         self.undo_stack.indexChanged.connect(lambda _index: self._mark_dirty())
         self.bridge = QueueBridge()
-        self.queue = JobQueue(ffmpeg, on_update=self.bridge.jobUpdated.emit)
+        self.queue = JobQueue(
+            ffmpeg, on_update=self.bridge.jobUpdated.emit,
+            pair=partial(can_pair, ffmpeg) if pairs_allowed() else None)
         self.player = Player(self)
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
