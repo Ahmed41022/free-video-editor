@@ -12,6 +12,8 @@ from .winproc import _NO_WINDOW
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 _VIDEO_STREAM_RE = re.compile(r"Stream #\d+:\d+.*?: Video: .*?(\d{2,5})x(\d{2,5})")
+# "Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080"
+_PICTURE_RE = re.compile(r"Video: (\w+)[^,\n]*, (\w+)(?:\(([^)\n]*)\))?")
 _COVER_STREAM_RE = re.compile(r"Stream #\d+:(\d+)[^\n]*?: Video: [^\n]*\(attached pic\)")
 _BITRATE_RE = re.compile(r"bitrate:\s*(\d+)\s*kb/s")
 _ROTATION_RE = re.compile(r"rotation of (-?\d+(?:\.\d+)?) degrees")
@@ -38,6 +40,9 @@ class MediaInfo:
         float] = None  # the highest rate the stream declares ("tbr"), when ffmpeg says
     cover_stream: Optional[
         int] = None  # index of the cover picture of a music file (an "attached pic"), if any
+    codec: str = ""  # how the picture is stored: "h264", "hevc"...
+    pixels: str = ""  # the kind of pixels, as ffmpeg calls it: "yuv420p", "yuv420p10le"...
+    full_range: bool = False  # its colors go from 0 to 255 (the usual is 16 to 235)
 
     @property
     def has_video(self) -> bool:
@@ -100,6 +105,12 @@ def parse_media_info(text: str) -> MediaInfo:
             width, height = height, width
         info.width, info.height = width, height
         line = text[video.start():].split("\n", 1)[0]
+        picture = _PICTURE_RE.search(line)
+        if picture:
+            info.codec, info.pixels = picture.group(1), picture.group(2)
+            info.full_range = info.pixels.startswith("yuvj") or "pc" in re.split(
+                r",\s*",
+                picture.group(3) or "")
         rate = _FPS_RE.search(line)
         if rate:
             info.fps = float(rate.group(1))

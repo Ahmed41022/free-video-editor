@@ -18,6 +18,7 @@ from ..i18n import tr
 from ..output import TRIES, UNDERUSE, SizeFit, next_kbps
 from ..sound import Loudness
 from ..timing import Segment, output_duration, segments_length
+from .card import next_way, with_card
 from .commands import VideoJob, detect_command, measure_command, music_path, video_command
 from .edit import STABILIZE, VideoEdit
 from .fit import edit_fit, wants_loudness_pass
@@ -34,20 +35,32 @@ def _encode(
         cancel_event: Optional[threading.Event], cwd: Optional[Path] = None,
         on_note: Optional[Callable[[str], None]] = None) -> Path:
     """Run the export command `command(encoder)`. When the hardware `encoder` fails, whatever the
-    reason (a driver that balks, a size it can't do), run the same job again on the CPU, once."""
-    if encoder is None:
-        return run_ffmpeg(command(None), output, duration, on_progress, cancel_event, cwd)
-    try:
-        return run_ffmpeg(command(encoder), output, duration, on_progress, cancel_event, cwd)
-    except ConversionError as exc:
-        # run_ffmpeg has already removed the partial file.
-        if cancel_event is not None and cancel_event.is_set():
-            raise ConversionCancelled() from None
-        log.warning(
-            "The graphics card encoder %s failed (%s); trying again on the CPU", encoder, exc)
-        if on_note:
-            on_note(tr(CPU_FALLBACK_NOTE))
+    reason (a driver that balks, a size it can't do), run the same job again with the CPU doing
+    more of it (see `next_way`), in the end all of it."""
+    on_progress = never_back(on_progress) if encoder else on_progress
+    while encoder:
+        try:
+            return run_ffmpeg(command(encoder), output, duration, on_progress, cancel_event, cwd)
+        except ConversionError as exc:
+            # run_ffmpeg has already removed the partial file.
+            encoder = _after_failure(encoder, exc, cancel_event, on_note)
     return run_ffmpeg(command(None), output, duration, on_progress, cancel_event, cwd)
+
+
+def _after_failure(
+        encoder: str, exc: ConversionError, cancel_event: Optional[threading.Event],
+        on_note: Optional[Callable[[str], None]]) -> Optional[str]:
+    """What to go on with after an export with the hardware `encoder` failed."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise ConversionCancelled() from None
+    following = next_way(encoder)
+    log.warning(
+        "The graphics card (%s%s) failed (%s); trying again with the CPU %s", encoder,
+        ", which read the video too" if following else "", exc,
+        "reading the video" if following else "alone")
+    if on_note and not following:
+        on_note(tr(CPU_FALLBACK_NOTE))
+    return following
 
 
 # Where a file size's encode goes in the bar, first try and then each retry: it only ever moves
@@ -117,14 +130,7 @@ def _finish(
             except ConversionError as exc:
                 if encoder is None:
                     raise
-                if cancel_event is not None and cancel_event.is_set():
-                    raise ConversionCancelled() from None
-                log.warning(
-                    "The graphics card encoder %s failed (%s); trying again on the CPU", encoder,
-                    exc)
-                if on_note:
-                    on_note(tr(CPU_FALLBACK_NOTE))
-                encoder = None
+                encoder = _after_failure(encoder, exc, cancel_event, on_note)
                 continue
             size = output.stat().st_size
             history.append((fit.kbps, size))
@@ -254,6 +260,7 @@ def convert_video(
     duration = output_duration(segments, edit.speed)
     if encoder and encoder_codec(encoder) != edit.output_format.codec:
         encoder = None  # a card that makes H.264 can't make H.265
+    encoder = with_card(encoder, edit, info)
     music = music_path(edit)
     # The result is written as "name.part.mp4" and gets its name when it is complete (see
     # staged_output).
