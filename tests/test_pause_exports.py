@@ -2,6 +2,7 @@
 same."""
 
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -181,6 +182,15 @@ class RealPauseTests(unittest.TestCase):
             [FFMPEG, "-v", "error", "-i",
              str(path), "-f", "framemd5", "-"], check=True, capture_output=True).stdout
 
+    def likeness(self, a, b):
+        text = subprocess.run(
+            [
+                FFMPEG, "-hide_banner", "-i",
+                str(a), "-i",
+                str(b), "-lavfi", "[0:v][1:v]ssim", "-f", "null", "-"
+            ], check=True, capture_output=True, text=True).stderr
+        return float(re.search(r"All:([\d.]+)", text)[1])
+
     def export(self, settings, name, pauses=0):
         folder = self.tmp / name
         progress = []
@@ -214,13 +224,20 @@ class RealPauseTests(unittest.TestCase):
             self.assertEqual(before, after)
         else:
             self.assertEqual(before.count(b"\n"), after.count(b"\n"))
+            self.assertGreater(self.likeness(whole.output, paused.output), 0.98)
 
     def test_a_paused_export_makes_the_same_video(self):
         self.compare(ClipSettings(edit=VideoEdit(use_gpu=False, fit="blur")), "one")
 
-    def test_every_pass_can_be_paused(self):
+    def test_the_loudness_pass_can_be_paused(self):
+        self.compare(ClipSettings(edit=VideoEdit(use_gpu=False, normalize=True)), "loud")
+
+    def test_every_pass_for_a_file_size_can_be_paused(self):
+        # (x264's two passes don't always give exactly the same pictures on a small PC, paused or
+        # not: on GitHub's 4 cores 9 of 14 exports differed a little from the first, both ways)
         self.compare(
-            ClipSettings(edit=VideoEdit(use_gpu=False, normalize=True, target_mb=1.5)), "passes")
+            ClipSettings(edit=VideoEdit(use_gpu=False, normalize=True, target_mb=1.5)), "passes",
+            exactly=False)
 
     def test_a_stabilized_export_can_be_paused(self):
         # (the stabilizer never makes exactly the same pictures twice, paused or not)
