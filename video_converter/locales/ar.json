@@ -818,5 +818,27 @@
   "Hide": "إخفاء",
   "Hide your projects on this page. Nothing is deleted; you can show them again.": "أخفِ مشاريعك في هذه الصفحة. لا يُحذف شيء، ويمكنك إظهارها مجددًا.",
   "Your projects are hidden.": "مشاريعك مخفية.",
-  "Show them": "إظهارها"
+  "Show them": "إظهارها",
+  "Include files in subfolders": "تضمين الملفات في المجلدات الفرعية",
+  "Any name": "أي اسم",
+  "Nothing left out": "لا يُستبعد شيء",
+  "Name contains": "الاسم يحتوي على",
+  "Name doesn't contain": "الاسم لا يحتوي على",
+  "Put commas between several words; a file needs only one of them to match. Use * for any text: {example} finds names that end in {ending}.": "افصل بين الكلمات بفواصل، ويكفي أن يطابق الملف واحدة منها. استخدم * لأي نص: {example} يجد الأسماء التي تنتهي بـ {ending}.",
+  "Looking for files…": "جارٍ البحث عن الملفات…",
+  "Looking for files… {n} so far": "جارٍ البحث عن الملفات… {n} حتى الآن",
+  "No video or audio files here.": "لا توجد ملفات فيديو أو صوت هنا.",
+  "They may be in the subfolders.": "قد تكون في المجلدات الفرعية.",
+  "Files that match: {n} of {total}": "الملفات المطابقة: {n} من {total}",
+  "Files found: {n}": "الملفات التي عُثر عليها: {n}",
+  "Folders that couldn't be opened: {n}": "المجلدات التي تعذّر فتحها: {n}",
+  "Add": "إضافة",
+  "Add {n} file": {
+    "one": "إضافة ملف واحد",
+    "two": "إضافة ملفين",
+    "few": "إضافة {n} ملفات",
+    "many": "إضافة {n} ملفًا",
+    "other": "إضافة {n} ملف",
+    "zero": "إضافة"
+  }
 }

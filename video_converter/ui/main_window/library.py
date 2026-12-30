@@ -14,10 +14,12 @@ from PySide6.QtWidgets import QFileDialog, QListWidgetItem, QMenu
 from ...core import (
     AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, ConversionCancelled, MediaInfo, format_time, is_media_file,
 )
+from ...folders import find_media
 from ...i18n import isolate, join_parts, ntr, tr
 from ...media import ReadTimeout, extract_thumbnails, extract_waveform, probe_file
 from ...project import OUTPUT_AUDIO, describe
 from .. import icons
+from ..folder_dialog import FolderDialog
 from .commands import RemoveFilesCommand
 from .graphics import GPU_SEARCH_DELAY_MS
 from .items import MediaItem
@@ -51,16 +53,28 @@ class LibraryMixin:
             self, tr("Add a folder of videos or audio"), self._saved_text("lastDir"))
         if folder:
             self.store.setValue("lastDir", folder)
-            self.add_paths([Path(folder)])
+            self.add_folders([Path(folder)])
+
+    def add_folders(self, folders: list[Path], files: Optional[list[Path]] = None) -> int:
+        """Ask what to take from `folders` (the subfolders too? which names?) and add that, after
+        the `files` that came with them. Nothing is added if the user cancels."""
+        dialog = FolderDialog(folders, self._saved_bool("folderSubfolders", False), self)
+        try:
+            if not dialog.exec():
+                return 0
+            self.store.setValue("folderSubfolders", dialog.subfolders)
+            return self.add_paths([*(files or []), *dialog.files])
+        finally:
+            dialog.deleteLater()
 
     def add_paths(self, paths: list[Path]) -> int:
-        """Add files (and the videos and audio files inside any folders). Returns how many were
-        new."""
+        """Add files (and the videos and audio files directly inside any folders). Returns how many
+        were new."""
         files: list[Path] = []
         skipped: list[Path] = []  # files dropped or chosen that are not a video or audio file
         for path in paths:
             if path.is_dir():
-                files.extend(sorted(p for p in path.iterdir() if p.is_file() and is_media_file(p)))
+                files.extend(find_media(path).files)
             elif path.is_file():
                 (files if is_media_file(path) else skipped).append(path)
         known = {
