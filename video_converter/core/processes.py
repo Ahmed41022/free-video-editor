@@ -7,12 +7,13 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from typing import Optional
 
 from ..i18n import tr
 from .errors import ConversionError
 from .winproc import (
-    _NO_WINDOW, ProcessJob, physical_memory, resume_processes, set_priority_class,
+    _NO_WINDOW, SETTLE_SECONDS, ProcessJob, physical_memory, resume_processes, set_priority_class,
     suspend_processes, working_set,
 )
 
@@ -154,14 +155,18 @@ def pause_process(proc: subprocess.Popen) -> bool:
         held = suspend_processes([proc.pid])
         proc.fve_frozen = held  # type: ignore[attr-defined]
         return bool(held)
-    pids = [proc.pid] + _descendants(proc.pid)
-    frozen = []
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGSTOP)
-            frozen.append(pid)
-        except OSError:
-            pass
+    frozen: list[int] = []
+    seen: set[int] = set()
+    # (again until nothing new has turned up, as in ProcessJob.suspend)
+    while new := [pid for pid in [proc.pid] + _descendants(proc.pid) if pid not in seen]:
+        seen.update(new)
+        for pid in new:
+            try:
+                os.kill(pid, signal.SIGSTOP)
+                frozen.append(pid)
+            except OSError:
+                pass
+        time.sleep(SETTLE_SECONDS)
     proc.fve_frozen = frozen  # type: ignore[attr-defined]
     return bool(frozen)
 

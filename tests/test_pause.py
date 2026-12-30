@@ -161,6 +161,25 @@ class PauseProcessTests(unittest.TestCase):
         if job is not None:
             job.close()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows jobs")
+    def test_an_ffmpeg_its_launcher_is_just_starting_is_frozen_too(self):
+        from video_converter.core import winproc
+        job = winproc.ProcessJob(1)
+        lists = [[10], [10, 11], [10, 11]]  # the launcher, then what it was starting
+        with mock.patch.object(job, "pids", side_effect=lists), \
+                mock.patch.object(winproc, "suspend_processes", side_effect=lambda pids: pids):
+            self.assertTrue(job.suspend())
+        self.assertEqual(job._frozen, [10, 11])
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has jobs for this")
+    def test_a_child_that_is_just_being_started_is_frozen_too(self):
+        proc = mock.Mock(pid=10, fve_frozen=None, fve_job=None)
+        proc.poll.return_value = None
+        with mock.patch.object(processes, "_descendants", side_effect=[[], [11], [11]]), \
+                mock.patch.object(processes.os, "kill") as kill:
+            self.assertTrue(processes.pause_process(proc))
+        self.assertEqual([call.args[0] for call in kill.call_args_list], [10, 11])
+
     def wait_for(self, condition, what):
         end = time.monotonic() + TIMEOUT
         while time.monotonic() < end:

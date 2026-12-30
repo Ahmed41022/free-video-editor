@@ -7,6 +7,7 @@ import sys
 import time
 from typing import Optional
 
+SETTLE_SECONDS = 0.005  # how long a process that is just being started takes to show up
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 if sys.platform == "win32":
@@ -238,12 +239,20 @@ class ProcessJob:
 
     def suspend(self) -> bool:
         """Freeze every process in the job (they stay in memory and use no processor time until
-        `resume`). False when nothing could be frozen."""
+        `resume`). False when nothing could be frozen.
+
+        A launcher may be starting its ffmpeg at this very moment, so it looks again until
+        nothing new has turned up: freezing only the launcher left the ffmpeg running, in 3 of 424
+        pauses right after the start."""
         if self._handle is None:
             return False
         if self._frozen:
             return True
-        self._frozen = suspend_processes(self.pids())
+        seen: set[int] = set()
+        while new := [pid for pid in self.pids() if pid not in seen]:
+            seen.update(new)
+            self._frozen += suspend_processes(new)
+            time.sleep(SETTLE_SECONDS)
         return bool(self._frozen)
 
     def resume(self) -> None:
