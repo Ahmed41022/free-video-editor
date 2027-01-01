@@ -5,14 +5,18 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QWidget
+from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QWidget,
+)
 
 from ...core import MediaInfo
+from ...i18n import tr
 from ...project import ClipSettings
+from .. import icons, theme
 
 _item_numbers = itertools.count(1)
 
@@ -36,6 +40,8 @@ class MediaItem:
     play_original: bool = False  # play the file as it is, not its smooth copy (this file only)
     thumb_paths: list[Path] = field(default_factory=list)  # the thumbnail files, until exit
     restored: bool = False  # it came back with a project or recovered work
+    note: str = ""  # the second line in the list: what was changed, or what is wrong
+    length_text: str = ""  # "1:02"
     missing: bool = False  # the file isn't there (moved or deleted); a project still keeps it
     serial: int = field(
         default_factory=lambda: next(_item_numbers))  # never reused, unlike id(): names its folder
@@ -58,15 +64,147 @@ class MediaItem:
         return self._resolved
 
 
+COMPACT_FROM = 8  # this many files are shown as rows, so most of them can be seen
+
+
+class FileDelegate(QStyledItemDelegate):
+    """Draws a file: its picture with its length on it, its name, and what was changed. With many
+    files, a small picture beside the words."""
+
+    def __init__(self, files: "MediaList"):
+        super().__init__(files)
+        self.files = files
+
+    def sizeHint(self, _option, _index) -> QSize:
+        line = self.files.fontMetrics().height()
+        if self.files.compact:
+            return QSize(120, max(44, 2 * line + 12))
+        return QSize(120, 92 + 2 * line + 18)
+
+    def paint(self, p: QPainter, option, index) -> None:
+        item = self.files.item_of(self.files.item(index.row()))
+        if item is None:
+            return
+        c, row = theme.colors(), QRectF(option.rect).adjusted(2, 2, -2, -2)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        current = self.files.currentRow() == index.row()
+        rtl = option.direction == Qt.LayoutDirection.RightToLeft
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if selected or option.state & QStyle.StateFlag.State_MouseOver:
+            p.setPen(QPen(QColor(c["accent"]), 2) if current else Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c["tint" if selected else "hover"]))
+            p.drawRoundedRect(row.adjusted(1, 1, -1, -1), 10, 10)
+        line = option.fontMetrics.height()
+        if self.files.compact:
+            picture = QRectF(row.left() + 5, row.top() + 5, 56, row.height() - 10)
+            words = QRectF(
+                picture.right() + 8,
+                row.center().y() - line - 1,
+                row.right() - picture.right() - 14, 2 * line + 2)
+            if rtl:
+                picture.moveRight(row.right() - 5)
+                words.moveLeft(row.left() + 6)
+        else:
+            picture = QRectF(row.left() + 6, row.top() + 6, row.width() - 12, 88)
+            words = QRectF(row.left() + 8, picture.bottom() + 5, row.width() - 16, 2 * line + 2)
+        self._picture(p, c, picture, item, selected, rtl)
+        side = Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft
+        flags = side | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
+        first = QRectF(words.left(), words.top(), words.width(), line)
+        p.setPen(QColor(c["text"]))
+        p.drawText(
+            first, flags,
+            option.fontMetrics.elidedText(
+                item.path.stem, Qt.TextElideMode.ElideMiddle, int(first.width())))
+        p.setPen(QColor(c["danger" if item.error else "muted"]))
+        p.drawText(
+            first.translated(0, line + 2), flags,
+            option.fontMetrics.elidedText(
+                item.note, Qt.TextElideMode.ElideRight, int(first.width())))
+        p.restore()
+
+    def _picture(
+            self, p: QPainter, c: dict, area: QRectF, item: MediaItem, selected: bool,
+            rtl: bool) -> None:
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 7, 7)
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(area, QColor(c["video_bg"]))
+        picture = item.thumbs[len(item.thumbs) // 2] if item.thumbs else None
+        if picture is not None and not picture.isNull():
+            # The whole picture, so that a vertical video looks vertical.
+            size = QSizeF(picture.size()).scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            place = QRectF(QPointF(0, 0), size)
+            place.moveCenter(area.center())
+            p.drawPixmap(place, picture, QRectF(picture.rect()))
+        else:
+            name = "warning" if item.error else "music" if (
+                item.info and not item.info.has_video) else "film"
+            icons.icon(name, "#9a9ca6", 24).paint(p, area.toRect())
+        p.restore()
+        if item.length_text and not self.files.compact:
+            width = p.fontMetrics().horizontalAdvance(item.length_text) + 12
+            badge = QRectF(area.right() - width - 5, area.bottom() - 23, width, 18)
+            if rtl:
+                badge.moveLeft(area.left() + 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 185))
+            p.drawRoundedRect(badge, 5, 5)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, item.length_text)
+        number = self.files.number_of(item)
+        if selected or number:
+            dot = QRectF(area.left() + 5, area.top() + 5, 20, 20)
+            if rtl:
+                dot.moveRight(area.right() - 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c["accent" if selected else "raised"]))
+            p.drawEllipse(dot)
+            if number:  # its place in the one video
+                p.setPen(QColor(c["accent_text" if selected else "text"]))
+                p.drawText(dot, Qt.AlignmentFlag.AlignCenter, str(number))
+            else:
+                icons.icon("check", c["accent_text"],
+                           14).paint(p,
+                                     dot.adjusted(3, 3, -3, -3).toRect())
+
+
 class MediaList(QListWidget):
     """The list of files. Dragging an item reorders the list (the order of a joined export);
     files dragged in from outside are left to the window."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(
+            self, item_of: Callable[[Optional[QListWidgetItem]],
+                                    Optional[MediaItem]] = lambda _item: None,
+            parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self.item_of = item_of
+        self.numbered = False  # show each file's place in the one video
+        self.compact = False
+        self.setItemDelegate(FileDelegate(self))
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMouseTracking(True)
+        self.setAccessibleName(tr("Files"))
+        for signal in (self.model().rowsInserted, self.model().rowsRemoved):
+            signal.connect(self._count_changed)
+
+    def _count_changed(self, *_args) -> None:
+        compact = self.count() >= COMPACT_FROM
+        if compact != self.compact:
+            self.compact = compact
+            self.scheduleDelayedItemsLayout()
+
+    def number_of(self, item: MediaItem) -> int:
+        if not self.numbered or item.list_item is None:
+            return 0
+        return self.row(item.list_item) + 1
 
     def dragEnterEvent(self, event) -> None:
         if event.source() is self:

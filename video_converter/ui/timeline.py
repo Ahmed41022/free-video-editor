@@ -1,4 +1,5 @@
-"""Timeline: thumbnails, audio waveform, trim handles, cut-out sections and the playhead."""
+"""Timeline: the pieces of the video with gaps where something was cut out, the sound, the trim
+handles, the marked part and the playhead. It can be looked at more closely, for long videos."""
 
 from __future__ import annotations
 
@@ -6,21 +7,27 @@ from typing import Optional
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QContextMenuEvent, QMouseEvent, QPainter, QPainterPath, QPen, QPixmap,
+    QColor, QContextMenuEvent, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen, QPixmap,
+    QWheelEvent,
 )
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QScrollBar, QSizePolicy, QWidget
 
 from ..core import format_time
 from ..i18n import tr
 from ..timing import MIN_PART, Range, normalize_keep, removed_parts, split_points
 from . import theme
 
-MARGIN = 12  # space left and right of the track, so handles at the ends stay grabbable
-RULER_H = 18
-THUMBS_H = 46
-WAVE_H = 30
-TEXT_H = 8  # the thin track that shows when each text is on screen
-HANDLE_GRAB = 7  # pixels either side of a handle that start dragging it
+MARGIN = 14  # space left and right of the track, so handles at the ends stay grabbable
+RULER_H = 20
+THUMBS_H, WAVE_H = 46, 28  # at least; they share the height the timeline is given, 5 to 3
+LANE_H = 7  # a thin track that shows when something is there: texts, hidden areas, recordings
+HANDLE_W = 9  # the trim handles
+SCROLL_H = 12
+DRAG_START = 5  # pixels the mouse moves before a press becomes a drag that marks a part
+WIDE_GAP = 84  # pixels: a cut this wide says how long it is and can be put back with a click
+NARROW_GAP = 10  # a narrower one is drawn as a notch
+MAX_ZOOM_SPAN = 2.0  # seconds: the closest look
+HANDLE_GRAB = 9  # pixels either side of a handle that start dragging it
 SNAP_EDGE = 0.05  # seconds; trims this close to the ends mean "no trim"
 _EPS = 1e-6
 
@@ -106,13 +113,16 @@ class Timeline(QWidget):
     keepChanged = Signal(object)  # kept ranges; emitted while dragging a cut's edge
     keepEditFinished = Signal()
     menuRequested = Signal(float, QPoint)  # right-click: source time, global position
+    markChanged = Signal(object)  # the marked part (start, end), or None
+    restoreRequested = Signal(float)  # "Put back" on the cut at this time
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setMinimumHeight(RULER_H + THUMBS_H + WAVE_H + TEXT_H + 14)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(RULER_H + THUMBS_H + WAVE_H + 3 * (LANE_H + 2) + SCROLL_H + 4)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(tr("Timeline"))
         self.setLayoutDirection(
             Qt.LayoutDirection.LeftToRight)  # time runs left to right in every language
         self.duration = 0.0
@@ -120,18 +130,27 @@ class Timeline(QWidget):
         self.start: Optional[float] = None
         self.end: Optional[float] = None
         self.keep: list[Range] = []
+        self.speeds: list[tuple[float, float, float]] = []
+        self.mark: Optional[Range] = None  # the part marked by dragging over it
         self.thumbnails: list[QPixmap] = []
-        self._thumb_cache: dict[tuple[int, int],
-                                QPixmap] = {}  # (picture, width) -> the picture scaled to fit
+        self._thumb_cache: dict[tuple[int, int, int], QPixmap] = {}  # (picture, size) -> scaled
         self.waveform: list[float] = []
         self.waveform_loading = False
-        self.text_spans: list[list[Range]] = [
-        ]  # for each text, the parts of the source it is shown over
+        # for each text, the parts of the source it is shown over
+        self.text_spans: list[list[Range]] = []
         self.text_selected = -1
-        self._drag: Optional[str] = None  # "in", "out", "cut" or "playhead"
+        self.hide_spans: list[Range] = []
+        self.voice_spans: list[Range] = []
+        self.origin, self.span = 0.0, 0.0  # what is seen: from this time on, this long (0 = all)
+        self._drag: Optional[str] = None  # "in", "out", "cut", "playhead", "press" or "mark"
+        self._press_x = 0.0
+        self._anchor = 0.0
         self._edge: Optional[tuple[int, str]] = None
         self._layer: Optional[QPixmap] = None  # everything but the playhead, as last painted...
         self._layer_key: Optional[tuple] = None  # ...for this size and these colors
+        self.scroll = QScrollBar(Qt.Orientation.Horizontal, self)
+        self.scroll.valueChanged.connect(self._scrolled)
+        self.scroll.hide()
 
     # ----- data ---------------------------------------------------------------
 
@@ -143,26 +162,33 @@ class Timeline(QWidget):
     def clear(self) -> None:
         self.duration = self.position = 0.0
         self.start = self.end = None
-        self.keep = []
+        self.keep, self.speeds = [], []
         self.thumbnails, self.waveform = [], []
         self.waveform_loading = False
         self._thumb_cache.clear()
         self.text_spans, self.text_selected = [], -1
-        self._repaint()
+        self.hide_spans, self.voice_spans = [], []
+        self.set_mark(None)
+        self.zoom_to_fit()
 
     def setDuration(self, duration: float) -> None:
-        self.duration = max(duration or 0.0, 0.0)
+        duration = max(duration or 0.0, 0.0)
+        if duration != self.duration:
+            self.duration = duration
+            self.set_mark(None)
+            self.zoom_to_fit()
         self._repaint()
 
     def setPosition(self, seconds: float) -> None:
-        if self._drag != "playhead" and seconds != self.position:
+        if self._drag not in ("playhead", "press", "mark") and seconds != self.position:
             self._move_playhead(seconds)
+            self._follow()
 
     def _move_playhead(self, seconds: float) -> None:
         """Only the strips the playhead leaves and enters are painted again: while playing this
         happens many times a second."""
         for t in (self.position, seconds):
-            self.update(QRectF(self._x(t) - 7, 0, 14, self.height()).toAlignedRect())
+            self.update(QRectF(self._x(t) - 8, 0, 16, self.height()).toAlignedRect())
         self.position = seconds
 
     def setTrim(self, start: Optional[float], end: Optional[float]) -> None:
@@ -173,6 +199,18 @@ class Timeline(QWidget):
     def setKeep(self, keep: list[Range]) -> None:
         if self._drag != "cut" and keep != self.keep:
             self.keep = list(keep)
+            self._repaint()
+
+    def setSpeeds(self, speeds: list[tuple[float, float, float]]) -> None:
+        """Parts with a speed of their own, which say so."""
+        if speeds != self.speeds:
+            self.speeds = list(speeds)
+            self._repaint()
+
+    def setLanes(self, hides: list[Range], voices: list[Range]) -> None:
+        """When a part of the picture is hidden, and when a recording is heard (source times)."""
+        if (hides, voices) != (self.hide_spans, self.voice_spans):
+            self.hide_spans, self.voice_spans = list(hides), list(voices)
             self._repaint()
 
     def setTexts(self, spans: list[list[Range]], selected: int = -1) -> None:
@@ -188,17 +226,17 @@ class Timeline(QWidget):
         self._thumb_cache.clear()
         self._repaint()
 
-    def _scaled_thumbnail(self, pix: QPixmap, width: int) -> QPixmap:
-        """`pix` scaled to fill a slot `width` wide, remembered: painting happens many times a
-        second while playing, and smooth scaling of every thumbnail each time cost over 10 ms."""
-        key = (pix.cacheKey(), width)
+    def _scaled_thumbnail(self, pix: QPixmap, width: int, height: int) -> QPixmap:
+        """`pix` scaled to fill a slot, remembered: smooth scaling of every thumbnail at each
+        painting would cost over 10 ms."""
+        key = (pix.cacheKey(), width, height)
         scaled = self._thumb_cache.get(key)
         if scaled is None:
             if len(self._thumb_cache) > 4 * max(len(self.thumbnails),
                                                 1):  # sizes from a resize that is long past
                 self._thumb_cache.clear()
             scaled = self._thumb_cache[key] = pix.scaled(
-                width, THUMBS_H, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                width, height, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                 Qt.TransformationMode.SmoothTransformation)
         return scaled
 
@@ -213,7 +251,84 @@ class Timeline(QWidget):
         """What the empty sound lane says."""
         return tr("Loading…") if self.waveform_loading else tr("No sound")
 
+    def set_mark(self, mark: Optional[Range]) -> None:
+        if mark != self.mark:
+            self.mark = mark
+            self.markChanged.emit(mark)
+            self._repaint()
+
+    # ----- looking closer -----------------------------------------------------
+
+    @property
+    def visible_span(self) -> float:
+        return self.span if 0 < self.span < self.duration else self.duration
+
+    def zoom_to_fit(self) -> None:
+        self.origin, self.span = 0.0, 0.0
+        self._sync_scroll()
+        self._repaint()
+
+    def zoom_by(self, factor: float, around: Optional[float] = None) -> None:
+        """Look `factor` times closer, keeping the time `around` (the playhead) where it is."""
+        if self.duration <= 0:
+            return
+        if around is None:
+            around = self.position
+            if not self.origin <= around <= self.origin + self.visible_span:
+                around = self.origin + self.visible_span / 2
+        share = (around - self.origin) / self.visible_span
+        span = max(self.visible_span / factor, min(MAX_ZOOM_SPAN, self.duration))
+        if span >= self.duration:
+            self.zoom_to_fit()
+            return
+        self.span = span
+        self.origin = min(max(around - share * span, 0.0), self.duration - span)
+        self._sync_scroll()
+        self._repaint()
+
+    def _sync_scroll(self) -> None:
+        zoomed = 0 < self.span < self.duration
+        self.scroll.blockSignals(True)
+        if zoomed:
+            self.scroll.setRange(0, round((self.duration - self.span) * 100))
+            self.scroll.setPageStep(max(round(self.span * 100), 1))
+            self.scroll.setSingleStep(max(round(self.span * 10), 1))
+            self.scroll.setValue(round(self.origin * 100))
+        self.scroll.blockSignals(False)
+        self.scroll.setVisible(zoomed)
+
+    def _scrolled(self, value: int) -> None:
+        self.origin = min(value / 100, max(self.duration - self.visible_span, 0.0))
+        self._repaint()
+
+    def _follow(self) -> None:
+        """Turn the page when the playhead leaves what is seen."""
+        if 0 < self.span < self.duration and not (self.origin <= self.position <=
+                                                  self.origin + self.span):
+            self.origin = min(
+                max(self.position - self.span * 0.05, 0.0), self.duration - self.span)
+            self._sync_scroll()
+            self._repaint()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta()
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier and delta.y():
+            self.zoom_by(1.25 if delta.y() > 0 else 0.8, self._t(event.position().x()))
+        elif 0 < self.span < self.duration:
+            move = delta.x() if delta.x() else delta.y()
+            self.scroll.setValue(self.scroll.value() - round(move / 120 * self.span * 15))
+        else:
+            event.ignore()
+            return
+        event.accept()
+
     # ----- geometry -----------------------------------------------------------
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.scroll.setGeometry(
+            MARGIN,
+            self.height() - SCROLL_H + 1, max(self.width() - 2 * MARGIN, 1), SCROLL_H - 2)
 
     @property
     def track_left(self) -> float:
@@ -223,11 +338,24 @@ class Timeline(QWidget):
     def track_width(self) -> float:
         return max(self.width() - 2 * MARGIN, 1)
 
+    def _heights(self) -> tuple[float, float]:
+        """The height of the pictures and of the sound."""
+        room = min(
+            self.height() - RULER_H - 3 * (LANE_H + 2) - SCROLL_H - 4, 130) - THUMBS_H - WAVE_H
+        room = max(room, 0)
+        return THUMBS_H + room * 0.62, WAVE_H + room * 0.38
+
     def _x(self, t: float) -> float:
-        return time_to_x(t, self.duration, self.track_left, self.track_width)
+        if self.duration <= 0:
+            return self.track_left
+        t = max(0.0, min(t, self.duration))
+        return self.track_left + (t - self.origin) / self.visible_span * self.track_width
 
     def _t(self, x: float) -> float:
-        return x_to_time(x, self.duration, self.track_left, self.track_width)
+        if self.duration <= 0:
+            return 0.0
+        t = self.origin + (x - self.track_left) / self.track_width * self.visible_span
+        return max(self.origin, min(t, self.origin + self.visible_span))
 
     def _in_time(self) -> float:
         return self.start or 0.0
@@ -244,6 +372,11 @@ class Timeline(QWidget):
                 best, best_d = (index, side), d
         return best
 
+    def gap_at(self, t: float) -> Optional[Range]:
+        """The cut-out part around `t`."""
+        return next(
+            ((a, b) for a, b in removed_parts(self.keep, self.duration) if a <= t <= b), None)
+
     def hit_test(self, x: float) -> str:
         """What a press at `x` grabs: trim handles win over cut edges, which win over the
         playhead."""
@@ -257,23 +390,42 @@ class Timeline(QWidget):
             return "cut"
         return "playhead"
 
-    # ----- mouse --------------------------------------------------------------
+    # ----- mouse and keyboard -------------------------------------------------
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self.duration <= 0:
             return
         x = event.position().x()
         self._drag = self.hit_test(x)
+        if event.position().y() < RULER_H:
+            self._drag = "playhead"  # the ruler is for moving through the video
+        elif self._drag == "playhead":
+            self._drag = "press"  # a click goes there; a drag marks a part
+        self._press_x, self._anchor = x, self._t(x)
         self._edge = self.edge_at(x) if self._drag == "cut" else None
-        self._drag_to(x)
+        if self._drag == "press":
+            self._move_playhead(self._anchor)
+            self.seekRequested.emit(self._anchor)
+        else:
+            self._drag_to(x)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         x = event.position().x()
-        if self._drag:
+        if self._drag == "press" and abs(x - self._press_x) >= DRAG_START:
+            self._drag = "mark"
+        if self._drag and self._drag != "press":
             self._drag_to(x)
-        else:
-            grab = self.hit_test(x) in ("in", "out", "cut")
-            self.setCursor(Qt.CursorShape.SizeHorCursor if grab else Qt.CursorShape.ArrowCursor)
+        elif not self._drag:
+            on_track = event.position().y() >= RULER_H
+            grab = on_track and self.hit_test(x) in ("in", "out", "cut")
+            gap = self.gap_at(self._t(x)) if on_track and self.duration > 0 and not grab else None
+            self.setCursor(
+                Qt.CursorShape.SizeHorCursor if grab else Qt.CursorShape.
+                PointingHandCursor if gap else Qt.CursorShape.ArrowCursor)
+            self.setToolTip(
+                tr(
+                    "{seconds} cut out. Click to put it back.", seconds=format_time(
+                        gap[1] - gap[0])) if gap else "")
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         drag, self._drag = self._drag, None
@@ -286,11 +438,31 @@ class Timeline(QWidget):
                 self.keep = tidy
                 self.keepChanged.emit(list(tidy))
             self.keepEditFinished.emit()
+        elif drag == "press":
+            self.set_mark(None)
+            gap = self.gap_at(self._anchor)
+            if gap is not None:
+                if self._x(gap[1]) - self._x(gap[0]) >= WIDE_GAP:
+                    self.restoreRequested.emit(self._anchor)
+                else:  # too small to be sure that it was meant: ask
+                    self.menuRequested.emit(self._anchor, event.globalPosition().toPoint())
         self._repaint()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         if self.duration > 0 and self._drag is None:
             self.menuRequested.emit(self._t(event.pos().x()), event.globalPos())
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Escape forgets the marked part, + and − look closer and further away. (Playing and
+        cutting have the window's keys.)"""
+        if event.key() == Qt.Key.Key_Escape and self.mark is not None:
+            self.set_mark(None)
+        elif event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_by(2.0)
+        elif event.key() == Qt.Key.Key_Minus:
+            self.zoom_by(0.5)
+        else:
+            super().keyPressEvent(event)
 
     def _drag_to(self, x: float) -> None:
         t = self._t(x)
@@ -315,6 +487,12 @@ class Timeline(QWidget):
             a, b = keep[index]
             self.seekRequested.emit(
                 a if side == "start" else b if side == "split" else max(b - 0.04, 0.0))
+        elif self._drag == "mark":
+            a, b = sorted((self._anchor, t))
+            self._move_playhead(t)
+            self.seekRequested.emit(t)
+            self.set_mark((a, b) if b - a >= MIN_PART else None)
+            return
         elif self._drag == "playhead":
             self._move_playhead(t)
             self.seekRequested.emit(t)
@@ -340,130 +518,211 @@ class Timeline(QWidget):
         if self.duration > 0:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             self._paint_playhead(p, c)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(c["focus"]), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
 
     def _paint_layer(self, p: QPainter, c: dict[str, str]) -> None:
         """Everything but the playhead."""
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(c["panel"]))
-        left, width = self.track_left, self.track_width
-        thumbs = QRectF(left, RULER_H, width, THUMBS_H)
-        wave = QRectF(left, RULER_H + THUMBS_H + 4, width, WAVE_H)
-
         p.setPen(QColor(c["muted"]))
         if self.duration <= 0:
             p.drawText(
                 self.rect(), Qt.AlignmentFlag.AlignCenter,
                 tr("The timeline appears when you select a video"))
             return
+        thumbs_h, wave_h = self._heights()
+        top, bottom = float(RULER_H), RULER_H + thumbs_h + wave_h
+        self._paint_ruler(p)
+        gaps = removed_parts(self.keep, self.duration)
+        for a, b in self._pieces(gaps):
+            x1, x2 = self._x(a), self._x(b)
+            if x2 >= 0 and x1 <= self.width():
+                self._paint_piece(p, c, a, b, QRectF(x1, top, max(x2 - x1, 1.0), bottom - top))
+        for a, b in gaps:
+            self._paint_gap(p, c, a, b, top, bottom)
+        self._paint_lanes(p, c, bottom + 3)
+        self._paint_trim(p, c, top, bottom)
+        if self.mark is not None:
+            x1, x2 = self._x(self.mark[0]), self._x(self.mark[1])
+            tint = QColor(c["accent"])
+            tint.setAlpha(70)
+            p.setBrush(tint)
+            p.setPen(QPen(QColor(c["accent"]), 2))
+            p.drawRoundedRect(QRectF(x1, top, max(x2 - x1, 2.0), bottom - top), 4, 4)
 
-        # ruler
-        step = tick_step(self.duration, width)
+    def _pieces(self, gaps: list[Range]) -> list[Range]:
+        """What is left between the cuts, divided at the splits."""
+        edges = sorted(
+            {0.0, self.duration, *(t for gap in gaps for t in gap), *split_points(self.keep)})
+        return [
+            (a, b) for a, b in zip(edges, edges[1:])
+            if not any(x <= a + _EPS and b <= y + _EPS for x, y in gaps)
+        ]
+
+    def _paint_ruler(self, p: QPainter) -> None:
+        step = tick_step(self.visible_span, self.track_width)
         metrics = p.fontMetrics()
-        t = 0.0
-        while t <= self.duration + 1e-6:
+        t = int(self.origin / step) * step
+        while t <= min(self.origin + self.visible_span, self.duration) + 1e-6:
             x = self._x(t)
-            p.drawLine(QPointF(x, RULER_H - 5), QPointF(x, RULER_H - 1))
-            label = format_time(t)
-            label_left = ruler_label_left(x, metrics.horizontalAdvance(label), self.width())
-            p.drawText(
-                QRectF(label_left, 0, 80, RULER_H - 3),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+            if x >= self.track_left - 1:
+                p.drawLine(QPointF(x, RULER_H - 5), QPointF(x, RULER_H - 2))
+                label = format_time(t)
+                label_left = ruler_label_left(x, metrics.horizontalAdvance(label), self.width())
+                p.drawText(
+                    QRectF(label_left, 0, 80, RULER_H - 4),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             t += step
 
-        # thumbnails
+    def _paint_piece(
+            self, p: QPainter, c: dict[str, str], a: float, b: float, area: QRectF) -> None:
+        """One piece of the video: its pictures, and its sound below them."""
+        inner = area.adjusted(1, 0, -1, 0) if area.width() > 6 else area
+        radius = min(8.0, inner.width() / 2)
+        shape = QPainterPath()
+        shape.addRoundedRect(inner, radius, radius)
         p.save()
-        clip = QPainterPath()
-        clip.addRoundedRect(thumbs, 5, 5)
-        p.setClipPath(clip)
-        p.fillRect(thumbs, QColor(c["track"]))
+        p.setClipPath(shape)
+        p.fillRect(inner, QColor(c["raised"]))
+        thumbs_h = self._heights()[0]
+        left, right = max(inner.left(), 0.0), min(inner.right(), float(self.width()))
         if self.thumbnails:
-            slot = width / len(self.thumbnails)
-            for i, pix in enumerate(self.thumbnails):
-                target = QRectF(left + i * slot, thumbs.top(), slot + 1, THUMBS_H)
-                scaled = self._scaled_thumbnail(pix, int(target.width()) + 1)
-                sx = (scaled.width() - target.width()) / 2
-                p.drawPixmap(target, scaled, QRectF(sx, 0, target.width(), THUMBS_H))
-        p.restore()
-
-        # waveform
-        p.fillRect(wave, QColor(c["track"]))
+            first = self.thumbnails[0]
+            slot = max(thumbs_h * first.width() / max(first.height(), 1), 24.0)
+            # Pictures have fixed places on the whole timeline, so they stay put when a cut moves.
+            start = self._x(0.0)
+            n = int((left - start) // slot)
+            while start + n * slot < right:
+                x = start + n * slot
+                share = self._t(min(max(x + slot / 2, 0), self.width())) / self.duration
+                pix = self.thumbnails[min(
+                    int(share * len(self.thumbnails)),
+                    len(self.thumbnails) - 1)]
+                scaled = self._scaled_thumbnail(pix, int(slot) + 1, int(thumbs_h) + 1)
+                crop = (scaled.width() - slot) / 2
+                p.drawPixmap(
+                    QRectF(x, inner.top(), slot, thumbs_h), scaled,
+                    QRectF(max(crop, 0), 0, slot, thumbs_h))
+                n += 1
+        wave = QRectF(left, inner.top() + thumbs_h, right - left, inner.height() - thumbs_h)
         if self.waveform:
-            mid, half = wave.center().y(), WAVE_H / 2 - 2
-            pen = QPen(QColor(c["accent"]))
-            pen.setWidthF(1.0)
-            p.setPen(pen)
-            n = len(self.waveform)
-            columns = int(width)
-            for col in range(columns):
-                level = self.waveform[min(int(col / columns * n), n - 1)]
+            mid, half = wave.center().y(), wave.height() / 2 - 2
+            p.setPen(QPen(QColor(c["accent"]), 1.0))
+            count = len(self.waveform)
+            for col in range(int(wave.width()) + 1):
+                x = wave.left() + col + 0.5
+                level = self.waveform[min(int(self._t(x) / self.duration * count), count - 1)]
                 h = max(level * half, 0.5)
-                x = left + col + 0.5
                 p.drawLine(QPointF(x, mid - h), QPointF(x, mid + h))
-        else:
+        elif wave.width() > 60:
             p.setPen(QColor(c["muted"]))
             p.drawText(wave, Qt.AlignmentFlag.AlignCenter, self.wave_message())
+        for x, y, rate in self.speeds:
+            x1, x2 = self._x(max(x, a)), self._x(min(y, b))
+            if x2 - x1 < 2:
+                continue
+            shade = QColor(c["accent"])
+            shade.setAlpha(60)
+            p.fillRect(QRectF(x1, inner.top(), x2 - x1, inner.height()), shade)
+            label = f"{rate:g}×"
+            width = p.fontMetrics().horizontalAdvance(label) + 12
+            if x2 - x1 > width:
+                badge = QRectF(x1 + 4, inner.top() + 4, width, 18)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(c["accent"]))
+                p.drawRoundedRect(badge, 6, 6)
+                p.setPen(QColor(c["accent_text"]))
+                p.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
+        p.restore()
 
-        top, bottom = thumbs.top(), wave.bottom()
-
-        # texts: one thin bar for each stretch of source a text is shown over
-        if self.text_spans:
-            lane = QRectF(left, bottom + 4, width, TEXT_H)
-            p.fillRect(lane, QColor(c["track"]))
+    def _paint_gap(
+            self, p: QPainter, c: dict[str, str], a: float, b: float, top: float,
+            bottom: float) -> None:
+        """A cut: an empty place as long as what was taken out, or a notch when that is tiny."""
+        x1, x2 = self._x(a), self._x(b)
+        if x2 < 0 or x1 > self.width():
+            return
+        if x2 - x1 < NARROW_GAP:
+            middle = (x1 + x2) / 2
+            p.fillRect(QRectF(middle - 1.5, top, 3, bottom - top), QColor(c["panel"]))
             p.setPen(Qt.PenStyle.NoPen)
-            for i, spans in enumerate(self.text_spans):
-                color = QColor("#f5b83d" if i == self.text_selected else c["accent"])
-                color.setAlpha(230 if i == self.text_selected else 150)
-                p.setBrush(color)
+            p.setBrush(QColor(c["danger"]))
+            p.drawEllipse(QPointF(middle, top + 3), 3, 3)
+            return
+        area = QRectF(x1 + 2, top + 1, x2 - x1 - 4, bottom - top - 2)
+        pen = QPen(QColor(c["faint"]), 1.5, Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(area, 8, 8)
+        if x2 - x1 >= WIDE_GAP:
+            line = p.fontMetrics().height()
+            p.setPen(QColor(c["muted"]))
+            p.drawText(
+                QRectF(area.left(),
+                       area.center().y() - line, area.width(), line), Qt.AlignmentFlag.AlignCenter,
+                tr("{seconds} cut", seconds=format_time(b - a)))
+            p.setPen(QColor(c["tint_text"]))
+            p.drawText(
+                QRectF(area.left(),
+                       area.center().y(), area.width(), line), Qt.AlignmentFlag.AlignCenter,
+                tr("Put back"))
+
+    def _paint_lanes(self, p: QPainter, c: dict[str, str], y: float) -> None:
+        """Thin lines that show when something is there: a text, a hidden area, a recording."""
+        lanes = [
+            (spans, c["warning"] if i == self.text_selected else c["tint_text"])
+            for i, spans in enumerate(self.text_spans)
+        ]
+        groups = [
+            lanes, [([span], c["danger"]) for span in self.hide_spans],
+            [([span], c["success"]) for span in self.voice_spans]
+        ]
+        p.setPen(Qt.PenStyle.NoPen)
+        for group in groups:
+            if not group:
+                continue
+            p.setBrush(QColor(c["raised"]))
+            p.drawRoundedRect(
+                QRectF(self._x(0), y,
+                       self._x(self.duration) - self._x(0), LANE_H), 3, 3)
+            for spans, color in group:
+                p.setBrush(QColor(color))
                 for a, b in spans:
                     x1, x2 = self._x(a), self._x(b)
-                    p.drawRoundedRect(QRectF(x1, lane.top(), max(x2 - x1, 2.0), TEXT_H), 2, 2)
+                    p.drawRoundedRect(QRectF(x1, y, max(x2 - x1, 3.0), LANE_H), 3, 3)
+            y += LANE_H + 2
 
-        # cut-out sections: dark, hatched, with grabbable edges
-        danger = QColor(c["danger"])
-        for a, b in removed_parts(self.keep, self.duration):
-            area = QRectF(self._x(a), top, self._x(b) - self._x(a), bottom - top)
-            p.fillRect(area, QColor(0, 0, 0, 170))
-            hatch = QColor(danger)
-            hatch.setAlpha(150)
-            p.fillRect(area, QBrush(hatch, Qt.BrushStyle.BDiagPattern))
-            for x in (area.left(), area.right()):
-                p.fillRect(QRectF(x - 1.5, top, 3, bottom - top), danger)
-        split_pen = QPen(QColor(c["text"]))
-        split_pen.setWidthF(2)
-        split_pen.setStyle(Qt.PenStyle.DashLine)
-        for t in split_points(self.keep):
-            x = self._x(t)
-            p.setPen(split_pen)
-            p.drawLine(QPointF(x, top), QPointF(x, bottom))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c["text"]))
-            p.drawPolygon([QPointF(x - 4, top - 1), QPointF(x + 4, top - 1), QPointF(x, top + 5)])
-
-        # trimmed-away parts
-        shade = QColor(0, 0, 0, 150)
+    def _paint_trim(self, p: QPainter, c: dict[str, str], top: float, bottom: float) -> None:
+        """What is trimmed off goes pale, and the two ends have handles to pull."""
+        shade = QColor(c["panel"])
+        shade.setAlpha(205)
         in_x, out_x = self._x(self._in_time()), self._x(self._out_time())
+        left, right = self._x(0.0), self._x(self.duration)
         if in_x > left:
             p.fillRect(QRectF(left, top, in_x - left, bottom - top), shade)
-        if out_x < left + width:
-            p.fillRect(QRectF(out_x, top, left + width - out_x, bottom - top), shade)
-
-        # trim handles
-        accent = QColor("#f5b83d")
+        if out_x < right:
+            p.fillRect(QRectF(out_x, top, right - out_x, bottom - top), shade)
+        p.setPen(Qt.PenStyle.NoPen)
         for x, side in ((in_x, -1), (out_x, 1)):
-            handle = QRectF(x - 4 if side < 0 else x, top, 4, bottom - top)
-            p.fillRect(handle, accent)
-        pen = QPen(accent)
-        pen.setWidthF(2)
-        p.setPen(pen)
-        p.drawLine(QPointF(in_x, top), QPointF(out_x, top))
-        p.drawLine(QPointF(in_x, bottom), QPointF(out_x, bottom))
+            p.setBrush(QColor(c["warning"]))
+            handle = QRectF(x - HANDLE_W if side < 0 else x, top, HANDLE_W, bottom - top)
+            p.drawRoundedRect(handle, 4, 4)
+            p.setBrush(QColor(c["panel"]))
+            p.drawRoundedRect(
+                QRectF(handle.center().x() - 1,
+                       handle.center().y() - 8, 2, 16), 1, 1)
 
     def _paint_playhead(self, p: QPainter, c: dict[str, str]) -> None:
-        x, bottom = self._x(self.position), RULER_H + THUMBS_H + 4 + WAVE_H
-        pen = QPen(QColor(c["danger"]))
-        pen.setWidthF(2)
-        p.setPen(pen)
-        p.drawLine(QPointF(x, 2), QPointF(x, bottom + 3))
-        p.setBrush(QColor(c["danger"]))
+        x, bottom = self._x(self.position), RULER_H + sum(self._heights())
+        if not 0 <= x <= self.width():
+            return
+        p.setPen(QPen(QColor(c["panel"]), 4))
+        p.drawLine(QPointF(x, RULER_H - 2), QPointF(x, bottom + 2))
+        p.setPen(QPen(QColor(c["text"]), 2))
+        p.drawLine(QPointF(x, 8), QPointF(x, bottom + 2))
+        p.setBrush(QColor(c["text"]))
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawPolygon([QPointF(x - 5, 2), QPointF(x + 5, 2), QPointF(x, 8)])
+        p.drawRoundedRect(QRectF(x - 5, 3, 10, 12), 4, 4)

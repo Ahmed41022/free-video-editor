@@ -22,6 +22,8 @@ _SHAPES = {
     '<path d="M13 7l5 5-5 5M6 7l5 5-5 5"/>',
     "add":
     '<path d="M12 5v14M5 12h14"/>',
+    "minus":
+    '<path d="M5 12h14"/>',
     "folder":
     '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     "trash":
@@ -167,4 +169,13 @@ def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
         painter.end()
         pixmap.setDevicePixelRatio(scale)
         result.addPixmap(pixmap)
+    return result
+
+
+def two_tone(name: str, color: str, chosen: str, size: int = 22) -> QIcon:
+    """`name` in the theme's color `color`, and in `chosen` while its button is down."""
+    c = theme.colors()
+    result = icon(name, c[color], size)
+    for pixmap in (icon(name, c[chosen], size).pixmap(size, size), ):
+        result.addPixmap(pixmap, QIcon.Mode.Normal, QIcon.State.On)
     return result
