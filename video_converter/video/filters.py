@@ -148,6 +148,10 @@ def clip_graph(
             # here.
             filters.append(f"{source}{','.join(ROTATE_FILTERS[info.display_rotation])}[up{tag}]")
             source = f"[up{tag}]"
+        if info.still:
+            # A photo's colors go from 0 to 255; a video's, which every phone expects, don't.
+            filters.append(f"{source}scale=out_range=tv,format=yuv420p[still{tag}]")
+            source = f"[still{tag}]"
         if edit.hides:
             hidden = hide_filters(source, f"[hidden{tag}]", edit.hides, info, segments[0][0], tag)
             filters += hidden

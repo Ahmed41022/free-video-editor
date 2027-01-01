@@ -91,6 +91,14 @@ RGB_LOOKS = frozenset({"warm", "cool", "vintage", "contrast"})
 # Stabilization strength ->(vidstabdetect shakiness, vidstabtransform smoothing), or None for off.
 STABILIZE = {"off": None, "light": (5, 10), "strong": (8, 30)}
 
+# How one clip of a joined video becomes the next -> (label, ffmpeg's name for it).
+TRANSITIONS = {
+    "none": (N_("None"), ""),
+    "fade": (N_("Crossfade"), "fade"),
+    "black": (N_("Through black"), "fadeblack"),
+}
+TRANSITION_RANGE = (0.1, 3.0)  # seconds
+
 
 @dataclass
 class VideoEdit:
@@ -142,6 +150,9 @@ class VideoEdit:
     logo: Logo = field(default_factory=Logo)  # a logo or watermark over the whole video
     subtitles: Subtitles = field(
         default_factory=Subtitles)  # a subtitle file burned into the picture
+    # how this clip follows the one before it when they are joined, see TRANSITIONS
+    transition: str = "none"
+    transition_seconds: float = 0.5
     video_format: str = DEFAULT_VIDEO_FORMAT  # an OUTPUT_FORMATS key: MP4, H.265, WebM, MOV or GIF
     # more than 0: make the file fit in this many megabytes (crf is then ignored)
     target_mb: float = 0.0

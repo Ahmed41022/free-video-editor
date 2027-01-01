@@ -21,6 +21,7 @@ from .video import (
     VideoEdit, output_tag,
 )
 
+from .video.edit import TRANSITION_RANGE, TRANSITIONS
 from .video.hide import load_hides
 from .voiceover import MAX_TRACKS, SHIFT_RANGE, load_voices
 
@@ -107,6 +108,11 @@ class ClipSettings:
                 continue
             if name == "sound_shift" and not (_number(value)
                                               and SHIFT_RANGE[0] <= value <= SHIFT_RANGE[1]):
+                continue
+            if name == "transition" and not (_is_str(value) and value in TRANSITIONS):
+                continue
+            if name == "transition_seconds" and not (
+                    _number(value) and TRANSITION_RANGE[0] <= value <= TRANSITION_RANGE[1]):
                 continue
             if name == "speeds":
                 speeds = _load_speeds(value)
@@ -227,7 +233,8 @@ def _compatible(default: Any, value: Any) -> bool:
 # Settings that describe how a particular file is framed and cut, as opposed to
 # how it should be exported. "Apply to all" and presets leave these alone.
 FRAMING_FIELDS = (
-    "pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds", "hides", "voices", "sound_shift")
+    "pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds", "hides", "voices", "sound_shift",
+    "transition", "transition_seconds")
 
 
 def apply_to(

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from .paths import is_photo_file
 from .winproc import _NO_WINDOW
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
@@ -43,6 +44,7 @@ class MediaInfo:
     codec: str = ""  # how the picture is stored: "h264", "hevc"...
     pixels: str = ""  # the kind of pixels, as ffmpeg calls it: "yuv420p", "yuv420p10le"...
     sound_tracks: int = 0  # how many sound tracks it has
+    still: bool = False  # a photo, which is shown for as long as its trim says
     full_range: bool = False  # its colors go from 0 to 255 (the usual is 16 to 235)
 
     @property
@@ -128,8 +130,18 @@ def parse_media_info(text: str) -> MediaInfo:
     return info
 
 
+PHOTO_LENGTH = 60.0  # the longest a photo can be shown, in seconds
+PHOTO_RATE = 30.0
+
+
 def probe_media(ffmpeg: str, source: Path) -> MediaInfo:
-    return parse_media_info(_ffmpeg_info_text(ffmpeg, source))
+    info = parse_media_info(_ffmpeg_info_text(ffmpeg, source))
+    if is_photo_file(source) and info.has_video:
+        # A photo is a video that stands still: as long as it can be, of which the trim takes some.
+        info.still, info.duration, info.has_audio = True, PHOTO_LENGTH, False
+        info.fps = info.max_fps = PHOTO_RATE
+        info.bitrate = None
+    return info
 
 
 def probe_duration(ffmpeg: str, source: Path) -> Optional[float]:

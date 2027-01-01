@@ -23,15 +23,14 @@ def custom_settings() -> ClipSettings:
             speeds=[(1.0, 2.0, 0.5)], hides=[HideArea(0.1, 0.2, 0.3, 0.3, "black", 1.0, 2.0)],
             voices=[VoiceClip("/voice/take.wav", 2.0,
                               -3.0)], voice_duck=False, sound_tracks=[1, 2], sound_shift=0.25,
-            aspect=(4, 5), fit="bars", pos_x=0.25, pos_y=0.75, zoom=1.75, rotate=270, flip=True,
-            resolution=720, crf=18, use_gpu=False, mute=True, start=1.5, end=9.25, keep=[
-                (1.0, 3.0), (5.0, 8.0)
-            ], speed=1.5, reverse=True, fade_in=0.5, fade_out=1.0, audio_fade_in=0.25,
-            audio_fade_out=2.0, brightness=0.2, contrast=1.3, saturation=0.5, gamma=1.4,
-            sharpen=0.6, denoise=4.0, look="vintage", stabilize="strong", frame_rate=30,
-            volume=-4.5, normalize=True, audio_denoise="strong", music="/music/song.mp3",
-            music_volume=-12.0, music_duck=True, video_format="webm", target_mb=16.0, gif_fps=10,
-            gif_width=320, texts=[
+            transition="black", transition_seconds=1.0, aspect=(4, 5), fit="bars", pos_x=0.25,
+            pos_y=0.75, zoom=1.75, rotate=270, flip=True, resolution=720, crf=18, use_gpu=False,
+            mute=True, start=1.5, end=9.25, keep=[(1.0, 3.0), (5.0, 8.0)], speed=1.5, reverse=True,
+            fade_in=0.5, fade_out=1.0, audio_fade_in=0.25, audio_fade_out=2.0, brightness=0.2,
+            contrast=1.3, saturation=0.5, gamma=1.4, sharpen=0.6, denoise=4.0, look="vintage",
+            stabilize="strong", frame_rate=30, volume=-4.5, normalize=True, audio_denoise="strong",
+            music="/music/song.mp3", music_volume=-12.0, music_duck=True, video_format="webm",
+            target_mb=16.0, gif_fps=10, gif_width=320, texts=[
                 TextItem(
                     text="Title", font="Tahoma", size=0.1, color="#ffcc00",
                     outline_color="#112233", outline=0.15, box=True, box_color="#445566",
@@ -317,7 +316,7 @@ class ApplyToTests(unittest.TestCase):
         self.assertEqual(
             set(FRAMING_FIELDS), {
                 "pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds", "hides", "voices",
-                "sound_shift"
+                "sound_shift", "transition", "transition_seconds"
             })
         names = {f.name for f in fields(VideoEdit)}
         self.assertTrue(set(FRAMING_FIELDS) <= names)

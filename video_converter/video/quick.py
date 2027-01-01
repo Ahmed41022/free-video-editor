@@ -24,12 +24,13 @@ _LEAVE_ALONE = ("start", "end", "keep")  # the edits a copy can have
 # settings that say how to encode, which a copy doesn't
 _ENCODING = (
     "crf", "use_gpu", "target_mb", "gif_fps", "gif_width", "video_format", "pos_x", "pos_y", "fit",
-    "zoom", "music_volume", "music_duck", "voice_duck", "logo", "subtitles")
+    "zoom", "transition", "transition_seconds", "music_volume", "music_duck", "voice_duck", "logo",
+    "subtitles")
 
 
 def why_not(edit: VideoEdit, info: MediaInfo, source: Path) -> str:
     """Why this export can't be a copy, in a sentence for the user; "" when it can."""
-    if not info.has_video:
+    if not info.has_video or info.still:
         return tr("This file has no picture.")
     if source.suffix.lower() not in COPY_EXTENSIONS:
         return tr("This kind of file can't be cut without encoding it again.")

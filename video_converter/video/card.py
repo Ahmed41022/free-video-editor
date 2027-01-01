@@ -33,8 +33,8 @@ class OnCard(str):
 def card_reads(info: MediaInfo) -> bool:
     """Whether the card surely reads this video right."""
     return bool(
-        info.width and info.height and info.codec in CODECS and info.pixels == PIXELS
-        and not info.full_range and not info.display_rotation)
+        not info.still and info.width and info.height and info.codec in CODECS
+        and info.pixels == PIXELS and not info.full_range and not info.display_rotation)
 
 
 def shrink_filters(size: tuple[int, int], target: tuple[int, int]) -> list[str]:

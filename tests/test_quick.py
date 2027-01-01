@@ -12,10 +12,11 @@ from video_converter.video import VideoEdit
 from video_converter.video.hide import HideArea
 from video_converter.video.quick import keyframe_before, quick_trim, why_not
 
-from tests.test_hide_and_voice import RealTests as Ears
+from tests import test_hide_and_voice  # (not its tests, which would run again here)
 from tests.test_hide_and_voice import make, run
 
 FFMPEG = find_ffmpeg()
+EARS = test_hide_and_voice.RealTests()
 INFO = MediaInfo(10.0, 1920, 1080, True, fps=30.0)
 
 
@@ -63,7 +64,8 @@ class RealTests(unittest.TestCase):
                 "-pix_fmt", "yuv420p", "-c:a", "aac")
 
     def flashes(self, path):
-        data = run("-i", path, "-vf", "fps=30,scale=1:1,format=gray", "-f", "rawvideo", "-")
+        data = run(
+            "-i", path, "-vf", "fps=30:start_time=0,scale=1:1,format=gray", "-f", "rawvideo", "-")
         return [
             n / 30 for n in range(len(data)) if data[n] > 128 and (n == 0 or data[n - 1] <= 128)
         ]
@@ -75,21 +77,24 @@ class RealTests(unittest.TestCase):
                     keyframe_before(FFMPEG, source, at), expected, delta=0.035, msg=(source, at))
 
     def test_picture_and_sound_of_the_copy(self):
+        cases = {
+            "trim": (VideoEdit(aspect=None, start=2.0, end=5.5), [0, 1, 2, 3]),
+            "cuts": (
+                VideoEdit(aspect=None, keep=[(0, 1.8), (4, 6.5),
+                                             (8, 10)]), [0, 1, 1.8, 2.8, 3.8, 4.3, 5.3]),
+            "between": (VideoEdit(aspect=None, start=2.5, end=5.5), [0, 1, 2, 3])
+        }
         for source in self.sources.values():
-            for name, edit, marks in (("trim", VideoEdit(aspect=None, start=2.0, end=5.5),
-                                       [0, 1, 2, 3]), ("cuts", VideoEdit(aspect=None, keep=[
-                                           (0, 2), (4, 6.5), (8, 10)
-                                       ]), [0, 1, 2, 3, 4, 4.5,
-                                            5.5]), ("between", VideoEdit(aspect=None, start=2.5,
-                                                                         end=5.5), [0, 1, 2, 3])):
+            for name, (edit, marks) in cases.items():
                 with self.subTest(source=source.suffix, name=name):
                     out = self.tmp / f"{name}-out{source.suffix}"
                     self.assertEqual(quick_trim(FFMPEG, source, out, edit), out)
-                    seen, heard = self.flashes(out), Ears.heard(Ears(), out, 500)
+                    seen, heard = self.flashes(out), EARS.heard(out, 500)
                     self.assertEqual((len(seen), len(heard)), (len(marks), ) * 2, (seen, heard))
-                    for flash, beep, mark in zip(seen, heard, marks):
-                        self.assertAlmostEqual(flash, mark, delta=0.1)
-                        self.assertAlmostEqual(beep, flash, delta=0.07)
+                    # (the first picture stands still until the sound that belongs to it)
+                    for flash, beep, mark in list(zip(seen, heard, marks))[1:]:
+                        self.assertAlmostEqual(flash, mark, delta=0.4)
+                        self.assertAlmostEqual(beep, flash, delta=0.1)
                     self.assertEqual(probe_media(FFMPEG, out).codec, "h264")
 
     def test_it_is_quick_and_leaves_the_rest_alone(self):

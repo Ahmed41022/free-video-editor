@@ -47,6 +47,9 @@ def input_args(
     input whose picture is stored turned (a phone video) is opened as stored; see `rotation_args`.
     A big picture is decoded with a few threads (see BIG_PICTURE), and `card` holds the
     options that have the graphics card decode instead (see `card_input_args`)."""
+    if info and info.still:
+        length = segments[-1][1] - segments[0][0]
+        return ["-loop", "1", "-framerate", "30", "-t", f"{length:.6f}", "-i", str(source)]
     threads = ["-threads", str(DECODER_THREADS)] if big_picture(info) else []
     return [
         *(rotation_args(info) if upright and info else []), *(card or threads),
@@ -282,7 +285,7 @@ def gif_command(
     rate = gif_rate(edit.gif_fps, info.fps * clamp_speed(edit.speed) if info.fps else None)
     graph = clip_graph(0, edit, info, segments, audio=False, fps=rate, transforms=transforms)
     filters = [*graph.filters, f"[v]{gif_scale(edit.gif_width)}[g]"]
-    cmd = [ffmpeg, *_HEAD, *input_args(segments, job.source)]
+    cmd = [ffmpeg, *_HEAD, *input_args(segments, job.source, info if info.still else None)]
     if palette:
         # A second copy of the picture goes nowhere, but gives the progress bar something to count.
         filters += ["[g]split=2[a][b]", "[a]palettegen=stats_mode=diff[p]"]
@@ -318,8 +321,9 @@ def measure_command(ffmpeg: str, job: VideoJob, info: MediaInfo) -> list[str]:
         edit.sound, "[voice]" if graph.has_audio else None, music, graph.duration,
         2 if extra else 1, measure=True)
     return [
-        ffmpeg, *_HEAD_INFO, *input_args(segments, job.source), *extra, *more, "-filter_complex",
-        ";".join([*graph.filters, *steps]), "-map", "[a]", "-f", "null", *_TAIL, "-"
+        ffmpeg, *_HEAD_INFO, *input_args(segments, job.source, info if info.still else None),
+        *extra, *more, "-filter_complex", ";".join([*graph.filters, *steps]), "-map", "[a]", "-f",
+        "null", *_TAIL, "-"
     ]
 
 

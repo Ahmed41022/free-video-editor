@@ -21,7 +21,7 @@ from .commands import (
     _HEAD, _HEAD_INFO, _TAIL, audio_codec_args, big_picture, input_args, music_path,
     video_codec_args,
 )
-from .edit import VideoEdit
+from .edit import TRANSITIONS, VideoEdit
 from .export import _run_export
 from .filters import clip_graph
 from .fit import plan_fit
@@ -55,6 +55,55 @@ def _join_sound(job: JoinJob) -> tuple[bool, Optional[str]]:
     video = not job.audio_only
     any_audio = any(p.info.has_audio and not (video and p.edit.mute) for p in job.parts)
     return any_audio, music_path(job.parts[0].edit, video)
+
+
+def join_overlaps(edits: list[VideoEdit], lengths: list[float]) -> list[float]:
+    """How long each clip of a join overlaps the one before it, in seconds: its transition, but
+    never more than half of either clip (the first has none)."""
+    overlaps = [0.0]
+    for n in range(1, len(edits)):
+        wanted = edits[n].transition_seconds if TRANSITIONS.get(edits[n].transition,
+                                                                ("", ""))[1] else 0.0
+        seconds = min(wanted, lengths[n - 1] / 2, lengths[n] / 2)
+        overlaps.append(seconds if seconds >= 0.05 else 0.0)
+    return overlaps
+
+
+def _transitions(
+        kinds: list[str], lengths: list[float], overlaps: list[float], fps, picture: bool,
+        voice: str) -> list[str]:
+    """Filters that join [v0]..[vN] into [v] and [a0]..[aN] into `voice`, each clip laid over the
+    end of the one before it where there is a transition. Every clip is first made exactly as long
+    as it should be, or the small differences would add up."""
+    steps: list[str] = []
+    last = len(kinds) - 1
+    for n, length in enumerate(lengths):
+        if picture:
+            steps.append(
+                f"[v{n}]fps={fps},tpad=stop_mode=clone:stop_duration=1,trim=duration={length:.6f},"
+                f"setpts=PTS-STARTPTS,fps={fps},settb=AVTB[pv{n}]")
+        if voice:
+            steps.append(
+                f"[a{n}]apad=whole_dur={length:.6f},atrim=duration={length:.6f},"
+                f"asetpts=PTS-STARTPTS[pa{n}]")
+    video, sound, done = "[pv0]", "[pa0]", lengths[0]
+    for n in range(1, last + 1):
+        seconds = overlaps[n]
+        if picture:
+            out = "[v]" if n == last else f"[jv{n}]"
+            steps.append(
+                f"{video}[pv{n}]xfade=transition={TRANSITIONS[kinds[n]][1]}:"
+                f"duration={seconds:.6f}:offset={done - seconds:.6f}{out}"
+                if seconds else f"{video}[pv{n}]concat=n=2:v=1:a=0,fps={fps},settb=AVTB{out}")
+            video = out
+        if voice:
+            out = voice if n == last else f"[ja{n}]"
+            steps.append(
+                f"{sound}[pa{n}]acrossfade=d={seconds:.6f}:c1=tri:c2=tri{out}"
+                if seconds else f"{sound}[pa{n}]concat=n=2:v=0:a=1{out}")
+            sound = out
+        done += lengths[n] - seconds
+    return steps
 
 
 def join_command(
@@ -104,6 +153,7 @@ def join_command(
     inputs, filters, labels, total = [], [], [], 0.0
     extra: list[str] = []  # the inputs after the clips
     extras = 0
+    lengths: list[float] = []
     for i, part in enumerate(parts):
         segments = part.edit.segments(part.info.duration, part.info.fps if picture else None)
         if not segments:
@@ -128,6 +178,7 @@ def join_command(
             segments, part.source, part.info if picture else None, upright=picture)
         filters += graph.filters
         total += graph.duration
+        lengths.append(graph.duration)
         label = f"[v{i}]" if picture else ""
         if any_audio:
             if graph.has_audio:
@@ -139,7 +190,13 @@ def join_command(
             label += f"[a{i}]"
         labels.append(label)
     outputs = ("[v]" if picture else "") + (voice if any_audio else "")
-    if outputs:
+    overlaps = join_overlaps([p.edit for p in parts], lengths)
+    if outputs and any(overlaps):
+        filters += _transitions(
+            [p.edit.transition for p in parts], lengths, overlaps, fps, picture,
+            voice if any_audio else "")
+        total -= sum(overlaps)
+    elif outputs:
         filters.append(
             f"{''.join(labels)}concat=n={len(parts)}:v={int(picture)}:a={int(any_audio)}{outputs}")
     if mastered:

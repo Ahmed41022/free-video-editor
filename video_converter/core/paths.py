@@ -22,7 +22,13 @@ VIDEO_EXTENSIONS = (
     ".ts",
 )
 # Sound-only files the editor can also open (to trim or cut them, or save them as MP3).
+# Pictures that can be part of a video made of several files.
+PHOTO_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 AUDIO_EXTENSIONS = (".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus")
+
+
+def is_photo_file(path: Path) -> bool:
+    return path.suffix.lower() in PHOTO_EXTENSIONS
 
 
 def is_video_file(path: Path) -> bool:
