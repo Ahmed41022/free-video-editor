@@ -22,10 +22,28 @@ PIXELS = "yuv420p"
 # a little smaller), and is worse beyond that, as it then skips pixels. Its Lanczos and bicubic
 # skip some at any smaller size (a bigger file that looks worse), but Lanczos is good at enlarging.
 SMALLEST = 0.5
+# (the one thread is explained in card_input_args)
+READ_ARGS = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-threads", "1"]
 
 
 class OnCard(str):
     """The name of a hardware encoder ("h264_nvenc") that gets its pictures on the card too."""
+
+
+def card_reads(info: MediaInfo) -> bool:
+    """Whether the card surely reads this video right."""
+    return bool(
+        info.width and info.height and info.codec in CODECS and info.pixels == PIXELS
+        and not info.full_range and not info.display_rotation)
+
+
+def shrink_filters(size: tuple[int, int], target: tuple[int, int]) -> list[str]:
+    """The card's filters that make a picture of `size` as small as `target`: in steps of at most
+    a half, as it skips pixels in a bigger one."""
+    steps = [target]
+    while steps[0][0] < SMALLEST * size[0] or steps[0][1] < SMALLEST * size[1]:
+        steps.insert(0, (min(2 * steps[0][0], size[0]), min(2 * steps[0][1], size[1])))
+    return [f"scale_cuda={w}:{h}:interp_algo=bilinear:passthrough=0" for w, h in steps]
 
 
 def next_way(encoder: Optional[str]) -> Optional[str]:
@@ -51,9 +69,7 @@ def _card_can(edit: VideoEdit, info: MediaInfo) -> bool:
 
 def with_card(encoder: Optional[str], edit: VideoEdit, info: MediaInfo) -> Optional[str]:
     """`encoder`, as an OnCard when the card can do the whole of this export."""
-    if (encoder and encoder.endswith("_nvenc") and info.codec in CODECS and info.pixels == PIXELS
-            and not info.full_range and not info.display_rotation and info.width and info.height
-            and _card_can(edit, info)):
+    if (encoder and encoder.endswith("_nvenc") and card_reads(info) and _card_can(edit, info)):
         return OnCard(encoder)
     return encoder
 
@@ -71,7 +87,7 @@ def card_input_args(edit: VideoEdit, info: MediaInfo) -> list[str]:
 
     One thread hands the card its work: each more keeps one of the few frames (32) that the card
     can have in hand, and with a thread for every core of a big processor it won't start."""
-    args = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-threads", "1"]
+    args = list(READ_ARGS)
     edges = _cut_off(plan_geometry(info.width, info.height, edit))
     # No filter crops in the card's memory; its other decoder does it while reading.
     return [*args, "-c:v", f"{info.codec}_cuvid", "-crop", edges] if edges else args

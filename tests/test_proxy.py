@@ -166,7 +166,7 @@ class SizeAndCommandTests(unittest.TestCase):
         cmd = proxy_command("ffmpeg", Path("big.mp4"), Path("out.mp4"), info(3840, 2160))
         text = " ".join(cmd)
         self.assertIn("scale=960:540", text)
-        self.assertEqual(cmd[cmd.index("-preset") + 1], "ultrafast")
+        self.assertEqual(cmd[cmd.index("-preset") + 1], "superfast")
         self.assertEqual(cmd[cmd.index("-c:v") + 1], "libx264")
         self.assertIn("expr:gte(t,n_forced*1)", text)  # a keyframe every second
         self.assertEqual(cmd[cmd.index("-c:a") + 1], "aac")
@@ -196,7 +196,7 @@ def slowly(*args, **kwargs):
     """The preview command with a slow x264 preset, so a copy takes long enough to be cancelled
     midway."""
     return [
-        ("veryslow" if part == "ultrafast" else part) for part in proxy_command(*args, **kwargs)
+        ("veryslow" if part == "superfast" else part) for part in proxy_command(*args, **kwargs)
     ]
 
 
