@@ -31,6 +31,7 @@ SKIPPED_KEY = "updateSkippedVersion"
 class Release:
     version: str  # "2.9.1", without the "v"
     url: str  # the page to download it from
+    installer: Optional[object] = None  # its installer (an autoupdate.Asset), when it has one
 
 
 class Store(Protocol):
@@ -81,7 +82,8 @@ def release_from(data) -> Optional[Release]:
     url = data.get("html_url")
     if not (isinstance(url, str) and url.startswith(f"{REPO_URL}/")):
         url = f"{REPO_URL}/releases/latest"
-    return Release(version, url)
+    from .autoupdate import installer_of
+    return Release(version, url, installer_of(data))
 
 
 def fetch_latest(timeout: float = TIMEOUT) -> Release:

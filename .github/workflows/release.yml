@@ -236,6 +236,22 @@ jobs:
           taskkill /PID $app.Id /T /F | Out-Null
           $app.WaitForExit(30000) | Out-Null
           "The installed program stayed running for 15 seconds"
+          # An update as the app starts it (autoupdate.py): over a running copy, which closes a moment later; then the
+          # installer opens the app again by itself.
+          $app = Start-Process -FilePath (Join-Path $dir "Free Video Editor.exe") -PassThru
+          Start-Sleep -Seconds 10
+          $setupRun = Start-Process -FilePath $setup -PassThru -ArgumentList @("/SILENT", "/CURRENTUSER", "/NORESTART", "/SUPPRESSMSGBOXES", "/WAITFORAPP=1", "/REOPEN=1", "/DIR=`"$dir`"", "/LOG=`"$log`"")
+          Start-Sleep -Seconds 5
+          if ($setupRun.HasExited) { Get-Content $log -Tail 40; throw "The update didn't wait for the app to close" }
+          taskkill /PID $app.Id /T /F | Out-Null
+          if (-not $setupRun.WaitForExit(180000)) { throw "The update didn't finish" }
+          if ($setupRun.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "The update exited with code $($setupRun.ExitCode)" }
+          Start-Sleep -Seconds 10
+          $again = @(Get-Process "Free Video Editor" -ErrorAction SilentlyContinue)
+          if ($again.Count -eq 0) { Get-Content $log -Tail 40; throw "The update didn't open the app again" }
+          $again | ForEach-Object { taskkill /PID $_.Id /T /F | Out-Null }
+          Start-Sleep -Seconds 3
+          "The app was updated while it ran, and opened again"
           Start-Process -FilePath (Join-Path $dir "unins000.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait
           $deadline = (Get-Date).AddSeconds(120)
           while ((Test-Path (Join-Path $dir "Free Video Editor.exe")) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 2 }

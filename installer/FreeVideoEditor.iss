@@ -137,6 +137,41 @@ Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; The app updating itself (see autoupdate.py) asks to be opened again, with the work that was open.
+Filename: "{app}\{#AppExe}"; Parameters: "{code:ResumeArguments}"; Flags: nowait runasoriginaluser; Check: ReopenWanted
+
+[Code]
+{ The app starts this installer and then closes: wait for that (at most a minute), or its files would still be in
+  use. The name is autoupdate.py's RUNNING_MUTEX. }
+function InitializeSetup(): Boolean;
+var
+  Tries: Integer;
+begin
+  Result := True;
+  if ExpandConstant('{param:WAITFORAPP|0}') = '1' then
+  begin
+    Tries := 0;
+    while CheckForMutexes('FreeVideoEditor.Running') and (Tries < 300) do
+    begin
+      Sleep(200);
+      Tries := Tries + 1;
+    end;
+  end;
+end;
+
+function ReopenWanted(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:REOPEN|0}') = '1');
+end;
+
+function ResumeArguments(Param: String): String;
+begin
+  Result := '';
+  if ExpandConstant('{param:PROJECT|}') <> '' then
+    Result := '--project "' + ExpandConstant('{param:PROJECT|}') + '"'
+  else if ExpandConstant('{param:WORK|}') <> '' then
+    Result := '--work "' + ExpandConstant('{param:WORK|}') + '"';
+end;
 
 [Code]
 // Ask on uninstall whether to remove what the program saved on its own: the downloaded speech models and the
