@@ -1,37 +1,93 @@
-"""Building the window: toolbar, menus, panels, and the signals between them."""
+"""Building the window: the bar at the top, the files, the picture, the tools, the timeline, and the
+signals between them."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSplitter, QToolBar, QToolButton,
-    QVBoxLayout, QWidget,
+    QButtonGroup, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSplitter,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from ... import APP_NAME, i18n
-from ...i18n import tr, trc
+from ...i18n import N_, tr, trc
 from .. import icons
 from ..inspector import Inspector
+from ..parts import Messages, icon_button, segments, tool_button
 from ..player import VideoView
 from ..queue_panel import QueuePanel
 from ..timeline import Timeline
 from .items import MediaList
 
-# The width the settings panel starts with. Every section fits in it, in English and in Arabic (it
-# fits even in the narrowest the panel can be made, 330), with room for longer words.
-INSPECTOR_WIDTH = 380
+PANEL_WIDTH = 340  # the open tool; it may be made wider
+STRIP_WIDTH = 188  # the files
+RAIL_WIDTH = 88
+# Below this width the open tool takes the place of the files.
+NARROW = 1180
+
+# The tools at the edge: key, picture, name, what is there.
+TOOLS = (
+    ("shape", "crop", N_("Shape"), N_("Shape, crop, zoom, turn and mirror")),
+    ("picture", "palette", N_("Picture"), N_("Light, color, looks, sharpness, steadying, fades")),
+    ("text", "text", N_("Text"), N_("Text and a logo on the video")),
+    ("captions", "captions", N_("Captions"), N_("Captions from the speech or from a file")),
+    ("sound", "volume", N_("Sound"), N_("Volume, music, your voice, noise, sound tracks")),
+    ("speed", "speed", N_("Speed"), N_("Slow motion, fast forward, backwards")),
+)
 
 
 class LayoutMixin:
     """The window's widgets."""
 
     def _build(self) -> None:
-        toolbar = QToolBar(tr("Main"))
-        toolbar.setMovable(False)
-        toolbar.setIconSize(QSize(18, 18))
-        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.addToolBar(toolbar)
+        self._make_actions()
+        root = QWidget()
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._build_top_bar())
+
+        self.view = VideoView()
+        self.inspector = Inspector()
+        upper = QWidget()
+        row = QHBoxLayout(upper)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.top_split = QSplitter(Qt.Orientation.Horizontal)
+        self.top_split.addWidget(self._build_strip())
+        self.top_split.addWidget(self._build_picture())
+        self.top_split.addWidget(self._build_panel())
+        for index, stretch in enumerate((0, 1, 0)):
+            self.top_split.setStretchFactor(index, stretch)
+        self.top_split.setSizes([STRIP_WIDTH, 1000, PANEL_WIDTH])
+        self.top_split.setChildrenCollapsible(False)
+        row.addWidget(self.top_split, 1)
+        row.addWidget(self._build_rail())
+
+        self.main_split = QSplitter(Qt.Orientation.Vertical)
+        self.main_split.addWidget(upper)
+        self.main_split.addWidget(self._build_timeline())
+        self.main_split.setStretchFactor(0, 1)
+        self.main_split.setStretchFactor(1, 0)
+        self.main_split.setSizes([640, 200])
+        self.main_split.setChildrenCollapsible(False)
+        outer.addWidget(self._build_stack(), 1)
+        self.setCentralWidget(root)
+        self.setMinimumSize(QSize(900, 560))
+
+        self.messages = Messages(root)
+        self.setStatusBar(self.messages)
+        self._build_update_banner()
+        self._build_menus()
+        self._build_exports()
+        self.show_tool("shape")
+        self.refresh_icons()
+
+    # ----- the top bar
+
+    def _make_actions(self) -> None:
+        """What the menu, the shortcuts and the search can do."""
 
         def action(text: str, icon: str, slot, shortcut=None, tip: str = "") -> QAction:
             act = QAction(text, self)
@@ -42,226 +98,398 @@ class LayoutMixin:
             act.setToolTip(
                 f"{tip or text} ({QKeySequence(shortcut).toString()})" if shortcut else (
                     tip or text))
-            toolbar.addAction(act)
+            self.addAction(act)
             return act
 
-        self.home_action = action(
-            tr("Home"), "home", self.show_home, tip=tr("Back to your projects and the features"))
-        self.save_action = action(
-            tr("Save"), "save", self.save_project, "Ctrl+S",
-            tip=tr("Save the project (or make one of these files)"))
-        self.save_separator = toolbar.addSeparator()
+        self.home_action = action(tr("Start page"), "home", self.show_home)
         self.add_action = action(tr("Add files"), "add", self.choose_files, "Ctrl+O")
         self.folder_action = action(tr("Add folder"), "folder", self.choose_folder)
         self.remove_action = action(
             trc("toolbar", "Remove"), "trash", self.remove_selected,
-            tip=tr("Remove the selected file"))
-        self.remove_separator = toolbar.addSeparator()
+            tip=tr("Take the selected files out of this work. The files themselves stay."))
         self.undo_action = self.undo_stack.createUndoAction(self, tr("Undo"))
         self.undo_action.setShortcut(QKeySequence.StandardKey.Undo)
         self.undo_action.setData("undo")
         self.redo_action = self.undo_stack.createRedoAction(self, tr("Redo"))
         self.redo_action.setShortcuts([QKeySequence.StandardKey.Redo, QKeySequence("Ctrl+Y")])
         self.redo_action.setData("redo")
-        toolbar.addAction(self.undo_action)
-        toolbar.addAction(self.redo_action)
-        self.undo_separator = toolbar.addSeparator()
+        self.addActions([self.undo_action, self.redo_action])
         self.frame_action = action(
-            tr("Save frame"), "camera", self.save_frame_image, "Ctrl+Shift+S",
+            tr("Save this picture…"), "camera", self.save_frame_image, "Ctrl+Shift+S",
             tip=tr("Save the frame at the playhead as an image, with your edits"))
         self.frame_action.setEnabled(False)
-        self.theme_separator = toolbar.addSeparator()
         self.theme_action = action(
             tr("Theme"), "moon", self.toggle_theme, tip=tr("Switch between dark and light"))
-
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        toolbar.addWidget(spacer)
-        self.join_button = QPushButton(tr("Join into one"))
-        self.join_button.setToolTip(
-            tr(
-                "Export the files as one video, in list order: the selected files, or all of "
-                "them. Drag files in the list to reorder them. (Ctrl+J)"))
-        self.join_button.clicked.connect(self.join_clips)
-        self.join_action = toolbar.addWidget(self.join_button)
-        self.export_all_button = QPushButton(tr("Export all"))
-        self.export_all_button.setToolTip(tr("Export every file in the list (Ctrl+Shift+E)"))
-        self.export_all_button.clicked.connect(self.export_all)
-        self.export_button = QPushButton(tr("Export"))
-        self.export_button.setObjectName("primary")
-        self.export_button.setToolTip(tr("Export the selected file (Ctrl+E)"))
-        self.export_button.clicked.connect(self.export_current)
-        self.export_all_action = toolbar.addWidget(self.export_all_button)
-        self.export_action = toolbar.addWidget(self.export_button)
-        self.editor_shortcuts: list[QAction] = []
-        for shortcut, slot in (("Ctrl+E", self.export_current), ("Ctrl+Shift+E", self.export_all),
-                               ("Ctrl+J", self.join_clips)):
-            act = QAction(self)
-            act.setShortcut(QKeySequence(shortcut))
-            act.triggered.connect(slot)
-            self.addAction(act)
-            self.editor_shortcuts.append(act)
-        # What only makes sense with files open: not shown on the home page.
+        self.search_action = action(
+            tr("Find anything"), "search", self.open_search, "Ctrl+K",
+            tip=tr("Find any tool or setting by its name"))
+        self.settings_action = action(
+            tr("Settings"), "settings", self.open_settings, "Ctrl+,")
+        self.save_action = QAction(self)  # nothing to press: work is kept by itself
+        self.save_action.setShortcut(QKeySequence("Ctrl+S"))
+        self.save_action.triggered.connect(self.say_saved)
+        self.addAction(self.save_action)
+        self.export_shortcut = action(tr("Export"), "export", self.open_export, "Ctrl+E")
+        self.editor_shortcuts: list[QAction] = [self.export_shortcut]
+        # What only makes sense with files open: not offered on the start page.
         self.editor_only_actions = [
-            self.save_action, self.save_separator, self.remove_action, self.remove_separator,
-            self.undo_action, self.redo_action, self.undo_separator, self.frame_action,
-            self.join_action, self.export_all_action, self.export_action
+            self.remove_action, self.undo_action, self.redo_action, self.frame_action
         ]
 
-        # media list
-        self.media_list = MediaList()
-        self.media_list.setIconSize(QSize(96, 54))
-        self.media_list.setMinimumWidth(210)
-        self.media_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.media_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.media_list.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.media_list.setWordWrap(False)
+    def _build_top_bar(self) -> QWidget:
+        bar = self.top_bar = QWidget()
+        bar.setFixedHeight(52)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(10, 0, 12, 0)
+        row.setSpacing(6)
+        self.menu_button = icon_button("menu", tr("Menu"))
+        self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        row.addWidget(self.menu_button)
+        self.title_button = QPushButton()
+        self.title_button.setObjectName("quiet")
+        font = self.title_button.font()
+        font.setBold(True)
+        self.title_button.setFont(font)
+        self.title_button.setToolTip(tr("Give this work another name"))
+        self.title_button.clicked.connect(self.rename_project)
+        row.addWidget(self.title_button)
+        self.save_label = QLabel()  # "Saving…", then "Saved on this PC"
+        self.save_label.setObjectName("muted")
+        row.addWidget(self.save_label)
+        row.addSpacing(6)
+        self.undo_button, self.redo_button = icon_button("undo", ""), icon_button("redo", "")
+        for button, act in ((self.undo_button, self.undo_action), (self.redo_button,
+                                                                   self.redo_action)):
+            button.setAutoRaise(True)
+            button.clicked.connect(act.trigger)
+            act.changed.connect(lambda button=button, act=act: self._sync_undo(button, act))
+            self._sync_undo(button, act)
+            row.addWidget(button)
+        row.addStretch(1)
+        self.search_button = QPushButton(tr("Find anything") + "    Ctrl+K")
+        self.search_button.setProperty("iconName", "search")
+        self.search_button.setMinimumWidth(40)
+        self.search_button.clicked.connect(self.open_search)
+        row.addWidget(self.search_button)
+        row.addStretch(1)
+        self.update_slot = QHBoxLayout()
+        row.addLayout(self.update_slot)
+        self.exports_button = QPushButton()
+        self.exports_button.setObjectName("status")
+        self.exports_button.hide()
+        row.addWidget(self.exports_button)
+        self.export_button = QPushButton(tr("Export"))
+        self.export_button.setObjectName("primary")
+        self.export_button.setToolTip(tr("Choose where the video is going (Ctrl+E)"))
+        self.export_button.clicked.connect(self.open_export)
+        row.addWidget(self.export_button)
+        return bar
 
-        # center: preview, transport, timeline
-        center = QWidget()
+    @staticmethod
+    def _sync_undo(button: QToolButton, act: QAction) -> None:
+        button.setEnabled(act.isEnabled())
+        button.setToolTip(f"{act.text()} ({act.shortcut().toString()})")
+        button.setAccessibleName(act.text())
+
+    # ----- the files
+
+    def _build_strip(self) -> QWidget:
+        strip = self.strip = QWidget()
+        strip.setMinimumWidth(168)
+        strip.setMaximumWidth(320)
+        column = QVBoxLayout(strip)
+        column.setContentsMargins(12, 4, 8, 10)
+        column.setSpacing(8)
+        self.separate_button = QPushButton(tr("Separate"))
+        self.separate_button.setToolTip(tr("Every file becomes a video of its own"))
+        self.one_button = QPushButton(tr("One video"))
+        self.one_button.setToolTip(
+            tr("All files play one after the other, as one video, in this order"))
+        group = self.mode_group = QButtonGroup(self)
+        for index, button in enumerate((self.separate_button, self.one_button)):
+            button.setCheckable(True)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            group.addButton(button, index)
+        self.separate_button.setChecked(True)
+        self.mode_bar = segments(self.separate_button, self.one_button)
+        column.addWidget(self.mode_bar)
+        head = QHBoxLayout()
+        self.files_label = QLabel()
+        self.files_label.setObjectName("muted")
+        self.select_all_button = QPushButton(tr("Select all"))
+        self.select_all_button.setObjectName("link")
+        self.select_all_button.clicked.connect(self.select_all_files)
+        head.addWidget(self.files_label, 1)
+        head.addWidget(self.select_all_button)
+        column.addLayout(head)
+        self.media_list = MediaList(self._media_item)
+        self.media_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        column.addWidget(self.media_list, 1)
+        self.add_button = QPushButton(tr("Add"))
+        self.add_button.setProperty("iconName", "add")
+        self.add_button.setToolTip(tr("Add files or a folder (Ctrl+O), or drop them anywhere"))
+        self.add_menu = QMenu(self)
+        self.add_menu.addActions([self.add_action, self.folder_action])
+        self.add_button.setMenu(self.add_menu)
+        column.addWidget(self.add_button)
+        # Kept for the code that turns them on and off; Export and the switch do their work.
+        self.join_button, self.export_all_button = QPushButton(self), QPushButton(self)
+        self.join_button.hide()
+        self.export_all_button.hide()
+        return strip
+
+    # ----- the picture
+
+    def _build_picture(self) -> QWidget:
+        center = self.center = QWidget()
+        center.setMinimumWidth(320)
         center.setLayoutDirection(
             Qt.LayoutDirection.LeftToRight)  # time runs left to right in every language
-        center_layout = QVBoxLayout(center)
-        center_layout.setContentsMargins(0, 0, 0, 0)
-        center_layout.setSpacing(0)
-        self.view = VideoView()
-        center_layout.addWidget(self.view, 1)
-        transport = self.transport = QWidget()
-        transport.setObjectName("panel")
-        row = QHBoxLayout(transport)
-        row.setContentsMargins(10, 4, 10, 4)
+        column = QVBoxLayout(center)
+        column.setContentsMargins(8, 4, 8, 8)
+        column.setSpacing(8)
+        self.scope_label = QLabel()  # "Changing 3 files"
+        self.scope_label.setObjectName("notice")
+        self.scope_button = QPushButton(tr("Only this one"))
+        self.scope_button.setObjectName("link")
+        self.scope_button.clicked.connect(self.select_only_current)
+        self.scope_bar = QWidget()
+        scope = QHBoxLayout(self.scope_bar)
+        scope.setContentsMargins(0, 0, 0, 0)
+        scope.addStretch(1)
+        scope.addWidget(self.scope_label)
+        scope.addWidget(self.scope_button)
+        scope.addStretch(1)
+        self.scope_bar.hide()
+        column.addWidget(self.scope_bar)
+        column.addWidget(self.view, 1)
+        self.shape_bar = self.inspector.shape_bar
+        column.addWidget(self.shape_bar)
+        return center
 
-        def tool(icon: str, tip: str, slot, checkable: bool = False) -> QToolButton:
-            button = QToolButton()
+    def _build_panel(self) -> QWidget:
+        self.panel = QFrame()
+        self.panel.setObjectName("panel")
+        self.panel.setMinimumWidth(300)
+        column = QVBoxLayout(self.panel)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.inspector)
+        self.inspector.closeRequested.connect(lambda: self.show_tool(""))
+        return self.panel
+
+    def _build_rail(self) -> QWidget:
+        rail = self.rail = QWidget()
+        rail.setFixedWidth(RAIL_WIDTH)
+        column = QVBoxLayout(rail)
+        column.setContentsMargins(6, 4, 8, 8)
+        column.setSpacing(4)
+        self.tool_buttons: dict[str, QToolButton] = {}
+        for key, icon, name, tip in TOOLS:
+            button = self.tool_buttons[key] = tool_button(icon, tr(name), tr(tip))
+            button.clicked.connect(
+                lambda on, key=key: self.show_tool(key if on else ""))
+            column.addWidget(button)
+        column.addStretch(1)
+        return rail
+
+    def show_tool(self, tool: str) -> None:
+        """Open a tool ("" = none): Shape as a bar under the picture, the others as a panel."""
+        self.tool = tool
+        for key, button in self.tool_buttons.items():
+            button.setChecked(key == tool)
+        self.shape_bar.setVisible(tool == "shape")
+        self.inspector.show_tool("" if tool == "shape" else tool)
+        self.panel.setVisible(tool not in ("", "shape"))
+        self._fit_width()
+
+    def _fit_width(self) -> None:
+        """In a narrow window the open panel takes the place of the files, and the search is only
+        its picture."""
+        narrow = self.width() < NARROW
+        self.strip.setVisible(not (narrow and self.panel.isVisibleTo(self)))
+        self.search_button.setText("" if narrow else tr("Find anything") + "    Ctrl+K")
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "panel"):
+            self._fit_width()
+
+    # ----- the timeline
+
+    def _build_timeline(self) -> QWidget:
+        lower = self.lower = QFrame()
+        lower.setObjectName("panel")
+        lower.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        column = QVBoxLayout(lower)
+        column.setContentsMargins(14, 6, 14, 12)
+        column.setSpacing(4)
+        transport = self.transport = QWidget()
+        row = QHBoxLayout(transport)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+
+        def word(icon: str, text: str, tip: str, slot, name: str = "quiet") -> QPushButton:
+            button = QPushButton(text)
+            button.setObjectName(name)
             button.setProperty("iconName", icon)
             button.setToolTip(tip)
-            button.setCheckable(checkable)
             button.clicked.connect(slot)
-            row.addWidget(button)
+            left.addWidget(button)
             return button
 
-        self.back_button = tool("back", tr("Back 5 seconds (J)"), lambda: self.player.step(-5))
-        self.play_button = tool("play", tr("Play / pause (Space)"), self.player.toggle)
-        self.forward_button = tool(
-            "forward", tr("Forward 5 seconds (L)"), lambda: self.player.step(5))
-        self.time_label = QLabel("0:00.0 / 0:00.0")
-        row.addWidget(self.time_label)
-        row.addStretch(1)
-        self.in_button = tool(
-            "mark_in", tr("Start the trim here (I)"), lambda: self.trim_at_playhead("start"))
-        self.out_button = tool(
-            "mark_out", tr("End the trim here (O)"), lambda: self.trim_at_playhead("end"))
-        self.split_button = tool(
-            "split", tr("Split at the playhead (S)"), lambda: self.cut_at("split"))
-        self.cut_button = tool(
-            "scissors", tr("Cut out the part under the playhead (X)"),
-            lambda: self.cut_at("remove"))
-        self.compare_button = tool(
-            "compare", tr("Show the result (B)"), self._compare_toggled, checkable=True)
-        self.compare_button.setText(tr("Before / after"))
-        self.compare_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.mute_button = tool(
-            "volume", tr("Mute the preview"), self._preview_mute_toggled, checkable=True)
-        center_layout.addWidget(transport)
-        self.timeline = Timeline()
-        center_layout.addWidget(self.timeline)
+        side = self.edit_row = QWidget()
+        left = QHBoxLayout(side)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(2)
+        self.split_button = word(
+            "split", tr("Split"), tr("Split at the playhead (S)"), lambda: self.cut_at("split"))
+        self.cut_button = word(
+            "scissors", tr("Cut out"),
+            tr("Cut out the marked part, or the piece under the playhead (X)"), self.cut_out,
+            "danger")
+        self.in_button = word(
+            "mark_in", tr("Start here"), tr("Start the video at the playhead (I)"),
+            lambda: self.trim_at_playhead("start"))
+        self.out_button = word(
+            "mark_out", tr("End here"), tr("End the video at the playhead (O)"),
+            lambda: self.trim_at_playhead("end"))
+        self.more_button = icon_button("more", tr("More for the timeline"))
+        self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        left.addWidget(self.more_button)
+        left.addStretch(1)
+        row.addWidget(side, 1)
 
-        self.inspector = Inspector()
+        self.back_button = icon_button("back", tr("Back 5 seconds (J)"))
+        self.back_button.clicked.connect(lambda: self.player.step(-5))
+        self.play_button = icon_button("play", tr("Play / pause (Space)"))
+        self.play_button.setObjectName("play")
+        self.play_button.setFixedSize(44, 44)
+        self.play_button.setIconSize(QSize(22, 22))
+        self.play_button.clicked.connect(self.player.toggle)
+        self.forward_button = icon_button("forward", tr("Forward 5 seconds (L)"))
+        self.forward_button.clicked.connect(lambda: self.player.step(5))
+        for button in (self.back_button, self.play_button, self.forward_button):
+            row.addWidget(button)
 
-        top = QSplitter(Qt.Orientation.Horizontal)
-        top.addWidget(self.media_list)
-        top.addWidget(center)
-        top.addWidget(self.inspector)
-        top.setStretchFactor(0, 0)
-        top.setStretchFactor(1, 1)
-        top.setStretchFactor(2, 0)
-        top.setSizes([230, 1320 - 230 - INSPECTOR_WIDTH, INSPECTOR_WIDTH])
-        top.setChildrenCollapsible(False)
-
-        self.queue_panel = QueuePanel(self.queue, self.bridge)
-        self.queue_panel.setMinimumHeight(70)
-        self.main_split = QSplitter(Qt.Orientation.Vertical)
-        self.main_split.addWidget(top)
-        self.main_split.addWidget(self.queue_panel)
-        self.main_split.setStretchFactor(0, 1)
-        self.main_split.setSizes([700, 150])
-        self.top_split = top
-        self.setCentralWidget(self._build_stack())
+        side = QWidget()
+        right = QHBoxLayout(side)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(4)
+        right.addStretch(1)
         self.preview_status = QLabel()  # "Preparing a smooth preview…", while there is one
-        self.statusBar().addPermanentWidget(self.preview_status)
-        self.save_label = QLabel()  # "Saving…", then "Saved"
-        self.statusBar().addPermanentWidget(self.save_label)
-        self._build_update_banner()
-        self._build_menus()
-        self.statusBar().showMessage(
-            tr("Add videos to get started: drop them here or press Ctrl+O."))
-        self.refresh_icons()
+        self.preview_status.setObjectName("muted")
+        right.addWidget(self.preview_status)
+        self.time_label = QLabel("0:00.0 / 0:00.0")
+        right.addWidget(self.time_label)
+        self.mute_button = icon_button("volume", tr("Mute the preview"), checkable=True)
+        self.mute_button.clicked.connect(self._preview_mute_toggled)
+        right.addWidget(self.mute_button)
+        self.compare_button = icon_button(
+            "compare", tr("Show the finished picture, as it will be exported (B)"), tr("Result"),
+            checkable=True)
+        self.compare_button.clicked.connect(self._compare_toggled)
+        right.addWidget(self.compare_button)
+        self.zoom_out_button = icon_button("minus", tr("Show more of the timeline"))
+        self.zoom_fit_button = icon_button("fit", tr("Show the whole timeline"))
+        self.zoom_in_button = icon_button("add", tr("Look closer (Ctrl+wheel)"))
+        for button in (self.zoom_out_button, self.zoom_fit_button, self.zoom_in_button):
+            right.addWidget(button)
+        row.addWidget(side, 1)
+        column.addWidget(transport)
+
+        self.timeline = Timeline()
+        self.zoom_out_button.clicked.connect(lambda: self.timeline.zoom_by(0.5))
+        self.zoom_in_button.clicked.connect(lambda: self.timeline.zoom_by(2.0))
+        self.zoom_fit_button.clicked.connect(self.timeline.zoom_to_fit)
+        column.addWidget(self.timeline, 1)
+        return lower
+
+    # ----- the menu
 
     def _build_menus(self) -> None:
-        project = self.menuBar().addMenu(tr("&Project"))
-        self.new_project_action = project.addAction(tr("New project…"), self.new_project)
-        self.save_as_action = project.addAction(tr("Save as a project…"), self.save_as_project)
-        self.rename_action = project.addAction(tr("Rename this project…"), self.rename_project)
-        self.back_action = project.addAction(tr("Back to projects"), self.show_home)
-        project.addSeparator()
-        self.show_projects_action = project.addAction(tr("Show my projects on the home page"))
-        self.show_projects_action.setCheckable(True)
-        self.show_projects_action.setChecked(True)
-        self.show_projects_action.toggled.connect(self.set_show_projects)
-        project.aboutToShow.connect(self._sync_project_menu)
-        view = self.menuBar().addMenu(tr("&View"))
-        self.smooth_action = view.addAction(tr("Smooth previews for large videos"))
+        menu = self.app_menu = QMenu(self)
+        menu.addActions([self.home_action, self.add_action, self.folder_action])
+        menu.addSeparator()
+        self.rename_action = menu.addAction(tr("Rename this work…"), self.rename_project)
+        self.new_project_action = menu.addAction(tr("Start something new"), self.new_work)
+        menu.addSeparator()
+        menu.addActions([self.undo_action, self.redo_action, self.frame_action])
+        menu.addSeparator()
+        menu.addActions([self.search_action, self.settings_action])
+        help_menu = self.help_menu = menu.addMenu(tr("Help"))
+        help_menu.addAction(tr("Keyboard shortcuts"), lambda: self.open_settings("keys"))
+        help_menu.addAction(tr("Open the log folder"), self.open_log_folder)
+        help_menu.addAction(tr("Report a problem…"), self.report_problem)
+        help_menu.addSeparator()
+        help_menu.addAction(tr("About {app}", app=APP_NAME), self.show_about)
+        menu.aboutToShow.connect(self._sync_project_menu)
+        self.menu_button.setMenu(menu)
+
+        # Switches that live in Settings; the rest of the window turns them on and off here.
+        self.smooth_action = QAction(tr("Smooth previews for large videos"), self)
         self.smooth_action.setCheckable(True)
         self.smooth_action.setChecked(self.smooth_previews)
         self.smooth_action.setToolTip(
             tr(
                 "Play a small copy of 4K and other very large videos, so the preview "
                 "doesn't stutter. Exports always use the original."))
-        self.smooth_action.setStatusTip(self.smooth_action.toolTip())
         self.smooth_action.toggled.connect(self.set_smooth_previews)
-        self.as_is_action = view.addAction(tr("Play the selected file as it is"))
+        self.show_projects_action = QAction(tr("Show my recent work on the start page"), self)
+        self.show_projects_action.setCheckable(True)
+        self.show_projects_action.setChecked(True)
+        self.show_projects_action.toggled.connect(self.set_show_projects)
+        self.updates_action = QAction(tr("Look for new versions"), self)
+        self.updates_action.setCheckable(True)
+        self.updates_action.setChecked(self.check_updates)
+        self.updates_action.setToolTip(
+            tr("Once a day, ask GitHub whether a newer version is out. "
+               "Nothing else is sent."))
+        self.updates_action.toggled.connect(self.set_check_updates)
+        self.as_is_action = QAction(tr("Play the selected file as it is"), self)
         self.as_is_action.setCheckable(True)
         self.as_is_action.setEnabled(False)
         self.as_is_action.setToolTip(
             tr(
                 "Play the original of this file, not its smooth preview. The smooth preview "
                 "being made is paused, and carries on when you turn this off."))
-        self.as_is_action.setStatusTip(self.as_is_action.toolTip())
         self.as_is_action.toggled.connect(self._on_as_is_toggled)
-        self._build_language_menu(view)
-        help_menu = self.menuBar().addMenu(tr("&Help"))
-        help_menu.addAction(tr("Open the log folder"), self.open_log_folder)
-        help_menu.addAction(tr("Report a problem…"), self.report_problem)
-        help_menu.addSeparator()
-        self.updates_action = help_menu.addAction(tr("Check for updates"))
-        self.updates_action.setCheckable(True)
-        self.updates_action.setChecked(self.check_updates)
-        self.updates_action.setToolTip(
-            tr("Once a day, ask GitHub whether a newer version is out. "
-               "Nothing else is sent."))
-        self.updates_action.setStatusTip(self.updates_action.toolTip())
-        self.updates_action.toggled.connect(self.set_check_updates)
-        help_menu.addSeparator()
-        help_menu.addAction(tr("About {app}", app=APP_NAME), self.show_about)
+        self._build_language_actions()
+
+        more = self.more_menu = QMenu(self)
+        self.silences_action = more.addAction(tr("Remove silences…"), self.remove_silences)
+        self.times_action = more.addAction(tr("Exact times…"), self.open_times)
+        more.addSeparator()
+        self.restore_all_action = more.addAction(
+            tr("Put back all cut parts"), lambda: self.cut_at("restore_all"))
+        self.clear_trim_action = more.addAction(tr("Clear the trim"), self.clear_trim)
+        more.aboutToShow.connect(self._sync_more_menu)
+        self.more_button.setMenu(more)
 
     def _sync_project_menu(self) -> None:
-        """Only what applies: the editor's entries are left out on the home page."""
+        """Only what applies: the editor's entries are left out on the start page."""
         editing = not self.at_home
-        self.save_as_action.setVisible(editing and self.project is None and bool(self.items))
-        self.rename_action.setVisible(editing and self.project is not None)
-        self.back_action.setVisible(editing)
+        for act in (self.home_action, self.rename_action, self.undo_action, self.redo_action,
+                    self.frame_action):
+            act.setVisible(editing)
 
-    def _build_language_menu(self, view: QMenu) -> None:
-        """View > Language: English, Arabic, or whatever Windows uses. The choice takes effect on
-        the next start."""
-        menu = view.addMenu(tr("&Language"))
-        menu.setToolTip(tr("The language of the app's menus and messages"))
+    def _sync_more_menu(self) -> None:
+        item = self.current
+        edit = item.settings.edit if item is not None else None
+        sound = bool(item is not None and item.info and item.info.has_audio)
+        self.silences_action.setEnabled(sound)
+        self.times_action.setEnabled(item is not None)
+        self.restore_all_action.setEnabled(bool(edit and edit.keep))
+        self.clear_trim_action.setEnabled(
+            bool(edit and (edit.start is not None or edit.end is not None)))
+
+    def _build_language_actions(self) -> None:
+        """English, Arabic, or whatever Windows uses. The choice takes effect on the next start."""
         self.language_actions: dict[str, QAction] = {}
         group = QActionGroup(self)
         group.setExclusive(True)
         choice = i18n.saved_choice(self.store)
         for code, label in ((i18n.SYSTEM, tr("Same as Windows")), *i18n.LANGUAGES.items()):
-            act = menu.addAction(label)
+            act = QAction(label, self)
             act.setCheckable(True)
             act.setChecked(code == choice)
             act.setProperty("language", code)
@@ -269,10 +497,24 @@ class LayoutMixin:
             act.triggered.connect(lambda _=False, code=code: self.set_language_choice(code))
             self.language_actions[code] = act
 
+    def _build_exports(self) -> None:
+        """The list of exports, in a little window under its button."""
+        self.queue_panel = QueuePanel(self.queue, self.bridge)
+        self.exports_window = QFrame(self, Qt.WindowType.Popup)
+        self.exports_window.setObjectName("floating")
+        column = QVBoxLayout(self.exports_window)
+        column.setContentsMargins(4, 4, 4, 4)
+        column.addWidget(self.queue_panel)
+        self.exports_button.clicked.connect(self.open_exports)
+
+    # ----- signals
+
     def _connect(self) -> None:
         self.media_list.currentRowChanged.connect(lambda row: self.select(self._item_at(row)))
+        self.media_list.itemSelectionChanged.connect(self._selection_changed)
         self.media_list.model().rowsMoved.connect(self._rows_moved)
         self.media_list.customContextMenuRequested.connect(self._media_menu)
+        self.mode_group.idClicked.connect(lambda index: self.set_one_video(index == 1))
         self.player.frameReady.connect(self.view.set_frame)
         self.view.framePainted.connect(self.player.frame_painted)
         self.player.frame_limit = self._frame_limit
@@ -286,6 +528,8 @@ class LayoutMixin:
         self.timeline.keepChanged.connect(self._timeline_keep)
         self.timeline.keepEditFinished.connect(self._edit_finished)
         self.timeline.menuRequested.connect(self._timeline_menu)
+        self.timeline.markChanged.connect(self._mark_changed)
+        self.timeline.restoreRequested.connect(lambda t: self.cut_at("restore", t))
         self.view.cropMoved.connect(self._crop_moved)
         self.view.zoomChanged.connect(self._zoom_changed)
         self.view.cropEditFinished.connect(self._edit_finished)
@@ -313,15 +557,22 @@ class LayoutMixin:
             max(self.view.zoom, 1.0))
 
     def refresh_icons(self) -> None:
+        """Draw every picture in the colors of the theme."""
         for act in self.findChildren(QAction):
             if act.data():
                 act.setIcon(icons.icon(act.data()))
-        for button in self.findChildren(QToolButton):
-            name = button.property("iconName")
-            if name:
-                if button is self.play_button:
-                    name = "pause" if self.player.playing else "play"
-                if button is self.mute_button:
-                    name = "mute" if button.isChecked() else "volume"
-                button.setIcon(icons.icon(name))
+        special = {
+            self.play_button: "pause" if self.player.playing else "play",
+            self.mute_button: "mute" if self.mute_button.isChecked() else "volume"
+        }
+        for button in (*self.findChildren(QToolButton), *self.findChildren(QPushButton)):
+            name = special.get(button) or button.property("iconName")
+            if not name:
+                continue
+            tone = {"danger": "danger", "play": "window", "status": "tint_text"}.get(
+                button.objectName())
+            if button.objectName() == "tool":
+                button.setIcon(icons.two_tone(name, "muted", "tint_text"))
+            else:
+                button.setIcon(icons.icon(name, icons.theme.colors()[tone] if tone else None))
         self.theme_action.setIcon(icons.icon("sun" if self.theme_mode == "dark" else "moon"))

@@ -64,7 +64,7 @@ class Section(QFrame):
         super().__init__(parent)
         self.setObjectName("section")
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 4, 10, 10)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(6)
         self.header = QToolButton(self)
         self.header.setObjectName("sectionHeader")
@@ -83,6 +83,7 @@ class Section(QFrame):
         self.grid.setColumnStretch(1, 1)
         outer.addWidget(self.body)
         self.body.setVisible(expanded)
+        self.fixed = False  # always open: the heading is only a heading
 
     @staticmethod
     def _arrow(expanded: bool) -> Qt.ArrowType:
@@ -94,6 +95,9 @@ class Section(QFrame):
         return Qt.ArrowType.LeftArrow if rtl else Qt.ArrowType.RightArrow
 
     def _toggle(self, expanded: bool) -> None:
+        if self.fixed and not expanded:
+            self.header.setChecked(True)
+            return
         self.body.setVisible(expanded)
         self.header.setArrowType(self._arrow(expanded))
 

@@ -6,7 +6,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel,
+    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget,
 )
 
@@ -26,7 +26,17 @@ from .choices import (
 )
 from .editing import EditingMixin
 from .showing import ShowingMixin
+from ..parts import Flow, icon_button, segments
 from .widgets import Section, WheelGuard, _db_text
+
+# The tools that open a panel, and its heading.
+TOOL_TITLES = {
+    "picture": N_("Picture"),
+    "text": N_("Text and logo"),
+    "captions": N_("Captions"),
+    "sound": N_("Sound"),
+    "speed": N_("Speed"),
+}
 
 
 class Inspector(ShowingMixin, EditingMixin, QScrollArea):
@@ -38,6 +48,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
     cutRequested = Signal(str)  # "split" or "remove": at the current playhead
     removeSilencesRequested = Signal()
     outputFolderRequested = Signal()
+    closeRequested = Signal()  # put the open tool away
     textSelected = Signal(int)  # the selected text's index (-1: none), to show it on the preview
     textTimeRequested = Signal(
         str)  # "start" or "end": use the playhead as the selected text's time
@@ -48,7 +59,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setMinimumWidth(330)
+        self.setMinimumWidth(300)
         self.settings: Optional[ClipSettings] = None
         self.duration: Optional[float] = None
         self._updating = False
@@ -62,9 +73,17 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         content = QWidget()
         self.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 12, 12, 16)
+        layout.setSpacing(12)
 
+        head = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setObjectName("panelTitle")
+        self.close_button = icon_button("close", tr("Close"))
+        self.close_button.clicked.connect(self.closeRequested)
+        head.addWidget(self.title, 1)
+        head.addWidget(self.close_button)
+        layout.addLayout(head)
         self.empty = QLabel(tr("Select a video to edit its settings."))
         self.empty.setObjectName("muted")
         self.empty.setWordWrap(True)
@@ -104,27 +123,26 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 tr("Change output")))
         self.output_section.grid.addLayout(out_row, 0, 0, 1, 2)
 
-        # Frame
-        self.frame_section = Section(tr("Frame"))
-        shapes = QGridLayout()  # three to a row: five side by side would not fit the panel
-        shapes.setSpacing(4)
-        shapes.setContentsMargins(0, 0, 0, 0)
+        # Shape: a bar of its own, which the window shows under the picture
+        self.frame_section = self.shape_bar = QFrame()
+        self.shape_bar.setObjectName("floating")
+        bar = Flow(self.shape_bar, spacing=10, centered=True)
+        bar.setContentsMargins(8, 8, 8, 8)
         self.shape_group = QButtonGroup(self)
+        shapes = []
         for i, (text, aspect) in enumerate(SHAPES):
             button = QPushButton(tr(text))
-            button.setObjectName("chip")
-            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.setCheckable(True)
             button.setToolTip(tr(SHAPE_HINTS[aspect]))
             self.shape_group.addButton(button, i)
-            shapes.addWidget(button, i // 3, i % 3)
+            shapes.append(button)
         self.shape_group.idClicked.connect(
             lambda i: self._edit(
                 lambda s: setattr(s.edit, "aspect", SHAPES[i][1]), tr("Change shape")))
-        self.frame_section.grid.addLayout(shapes, 0, 0, 1, 2)
-        self.shape_hint = QLabel()
+        bar.addWidget(segments(*shapes))
+        self.shape_hint = QLabel()  # what the chosen shape is for; the buttons' tooltips say it
         self.shape_hint.setObjectName("muted")
-        self.frame_section.grid.addWidget(self.shape_hint, 1, 0, 1, 2)
+        self.shape_hint.hide()
 
         self.fit_box = QComboBox()
         for key, label in FIT_MODES.items():
@@ -132,11 +150,14 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.fit_box.currentIndexChanged.connect(
             lambda: self._edit(
                 lambda s: setattr(s.edit, "fit", self.fit_box.currentData()), tr("Change fit")))
-        self.frame_section.row(tr("Fit"), self.fit_box, 2)
+        self.fit_box.setToolTip(tr("How the picture fills the shape"))
+        bar.addWidget(self.fit_box)
 
-        zoom_row = QHBoxLayout()
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(100, 300)
+        self.zoom_slider.setFixedWidth(110)
+        self.zoom_slider.setAccessibleName(tr("Zoom"))
+        self.zoom_slider.setToolTip(tr("Zoom"))
         self.zoom_label = QLabel("1.0×")
         self.zoom_label.setMinimumWidth(36)
         self.zoom_slider.valueChanged.connect(
@@ -147,41 +168,36 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             lambda: self._edit(
                 lambda s: setattr(s.edit, "zoom",
                                   self.zoom_slider.value() / 100), tr("Zoom")))
+        zoom = QWidget()
+        zoom_row = QHBoxLayout(zoom)
+        zoom_row.setContentsMargins(4, 0, 0, 0)
         zoom_row.addWidget(self.zoom_slider)
         zoom_row.addWidget(self.zoom_label)
-        zoom_widget = QWidget()
-        zoom_widget.setLayout(zoom_row)
-        zoom_row.setContentsMargins(0, 0, 0, 0)
-        self.frame_section.row(tr("Zoom"), zoom_widget, 3)
+        bar.addWidget(zoom)
 
-        rotate_row = QHBoxLayout()
-        rotate_row.setContentsMargins(0, 0, 0, 0)
-        left = QPushButton("⟲ " + tr("Left"))
-        right = QPushButton("⟳ " + tr("Right"))
+        turns = QWidget()
+        # The arrows turn the picture counter-clockwise and clockwise: the left button stays on the
+        # left.
+        turns.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        turn_row = QHBoxLayout(turns)
+        turn_row.setContentsMargins(0, 0, 0, 0)
+        turn_row.setSpacing(2)
+        left = self.rotate_left = icon_button("rotate_left", tr("Turn left"))
+        right = self.rotate_right = icon_button("rotate_right", tr("Turn right"))
         left.clicked.connect(
             lambda: self._edit(
                 lambda s: setattr(s.edit, "rotate", (s.edit.rotate - 90) % 360), tr("Rotate")))
         right.clicked.connect(
             lambda: self._edit(
                 lambda s: setattr(s.edit, "rotate", (s.edit.rotate + 90) % 360), tr("Rotate")))
-        for button in (left, right):
-            button.setMinimumWidth(44)  # a real minimum: the style's 75 px would not fit the panel
-        self.mirror_box = QCheckBox(tr("Mirror"))
+        self.mirror_box = icon_button("flip", tr("Mirror"), checkable=True)
         self.mirror_box.toggled.connect(
             lambda on: self._edit(lambda s: setattr(s.edit, "flip", on), tr("Mirror")))
-        rotate_row.addWidget(left)
-        rotate_row.addWidget(right)
-        rotate_row.addWidget(self.mirror_box)
-        rotate_widget = QWidget()
-        rotate_widget.setLayout(rotate_row)
-        # The arrows turn the picture counter-clockwise and clockwise: the left button stays on the
-        # left.
-        rotate_widget.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        self.frame_section.row(tr("Rotate"), rotate_widget, 4)
-
-        center = QPushButton(tr("Center the crop"))
+        center = self.center_button = icon_button("center", tr("Center the crop"))
         center.clicked.connect(lambda: self._edit(self._center, tr("Center crop")))
-        self.frame_section.grid.addWidget(center, 5, 1)
+        for button in (left, right, self.mirror_box, center):
+            turn_row.addWidget(button)
+        bar.addWidget(turns)
 
         # Adjust
         self.adjust_section = Section(tr("Adjust"))
@@ -382,7 +398,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 self.fade_section.grid.itemAtPosition(row_index, 0).widget(), holder)
 
         # Text, logo and subtitles
-        self.captions_section = Section(tr("Text and logo"), expanded=False)
+        self.captions_section = Section(tr("Text and logo"))
         self.captions = CaptionsPanel()
         self.captions.edited.connect(lambda change, label, final: self._edit(change, label, final))
         self.captions.selectionChanged.connect(self.textSelected)
@@ -390,6 +406,8 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.captions.autoCaptionsRequested.connect(self.autoCaptionsRequested)
         self.captions.editCaptionsRequested.connect(self.editCaptionsRequested)
         self.captions_section.grid.addWidget(self.captions, 0, 0, 1, 2)
+        self.subtitles_section = Section(tr("Captions"))
+        self.subtitles_section.grid.addWidget(self.captions.subtitles_page, 0, 0, 1, 2)
 
         # Sound
         self.audio_section = Section(tr("Sound"))
@@ -659,19 +677,57 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.sections = [
             self.preset_section, self.output_section, self.frame_section, self.adjust_section,
             self.trim_section, self.speed_section, self.fade_section, self.captions_section,
-            self.audio_section, self.quality_section
+            self.subtitles_section, self.audio_section, self.quality_section
         ]
-        self.all_sections = self.sections + [self.export_section]  # in the order they are shown
-        self.panel_layout = layout
-        for section in self.all_sections:
-            layout.addWidget(section)
+        self.all_sections = self.sections + [self.export_section]
+        # One page for each tool: only one is shown. What is about the export itself, and the exact
+        # times, are in windows of their own (see `export_options` and `times`).
+        self.pages: dict[str, QWidget] = {}
+        for tool, sections in (("picture", (self.adjust_section, self.fade_section)),
+                               ("text", (self.captions_section, )), ("captions",
+                                                                     (self.subtitles_section, )),
+                               ("sound", (self.audio_section, )), ("speed",
+                                                                   (self.speed_section, ))):
+            page = self.pages[tool] = self._page(sections)
+            layout.addWidget(page)
         layout.addStretch(1)
-        for combo in self.findChildren(QComboBox):
+        self.export_options = self._page(
+            (self.output_section, self.quality_section, self.export_section))
+        self.times = self._page((self.trim_section, ))
+        self.own_presets = self._page((self.preset_section, ))
+        self.tool = ""
+        self.show_tool("")
+        apart = (content, self.export_options, self.times, self.own_presets, self.shape_bar)
+        for combo in [c for root in apart for c in root.findChildren(QComboBox)]:
             # Long option names shouldn't force the panel wider than the window allows.
             combo.setSizeAdjustPolicy(
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(8)
         self.wheel_guard = WheelGuard(self)
-        self.wheel_guard.watch(content)
+        for root in apart:
+            self.wheel_guard.watch(root)
         self.set_presets({})
         self.set_settings(None, None)
+
+    @staticmethod
+    def _page(sections) -> QWidget:
+        """`sections` one below the other. A page with one of them needs no heading: its place in
+        the window says what it is."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+        for section in sections:
+            section.header.setChecked(True)
+            section.header.setVisible(len(sections) > 1)
+            section.fixed = True
+            layout.addWidget(section)
+        return page
+
+    def show_tool(self, tool: str) -> None:
+        """Show the page of `tool` ("" = none)."""
+        self.tool = tool
+        for name, page in self.pages.items():
+            page.setVisible(name == tool)
+        self.title.setText(tr(TOOL_TITLES[tool]) if tool in TOOL_TITLES else "")
+        self.verticalScrollBar().setValue(0)

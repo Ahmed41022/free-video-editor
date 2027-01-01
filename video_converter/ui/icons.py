@@ -87,6 +87,51 @@ _SHAPES = {
     '<path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2.200-.6-1.300.2-2.800 1.800-2.800H18a3 3 0'
     ' 0 0 3-3c0-5-4-10-9-10z"/><circle cx="7.500" cy="11" r="1"/><circle cx="11" cy="7" r="1"/>'
     '<circle cx="16" cy="8" r="1"/>',
+    "captions":
+    '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 14h5M15 14h2"/>',
+    "silence":
+    '<path d="M3 10v4M7 7v10M11 11v2M15 11v2M19 7v10M22 10v4"/>',
+    "search":
+    '<circle cx="11" cy="11" r="6.500"/><path d="M20.500 20.500l-4.700-4.700"/>',
+    "menu":
+    '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "down":
+    '<path d="M6 9l6 6 6-6"/>',
+    "check":
+    '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+    "star":
+    '<path d="M12 3.500l2.600 5.500 6 .8-4.400 4.100 1.100 6L12 17l-5.300 2.900 1.100-6L3.400 9.800l6-.8z"/>',
+    "photo":
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/>'
+    '<path d="M4 18l5.500-5.500 4 4L16 14l4.500 4"/>',
+    "mic":
+    '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
+    "record":
+    '<circle cx="12" cy="12" r="6" fill="C" stroke="none"/>',
+    "hide":
+    '<path d="M4 4h5v5H4zM15 4h5v5h-5zM9.500 9.500h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z" fill="C" stroke="none"/>',
+    "settings":
+    '<path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.500"/><circle cx="10" cy="17" r="2.500"/>',
+    "more":
+    '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
+    "fit":
+    '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    "flip":
+    '<path d="M12 3v18M8 7l-5 10h5zM16 7l5 10h-5z"/>',
+    "center":
+    '<circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>',
+    "mail":
+    '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/>',
+    "chat":
+    '<path d="M4 5h16v11H9l-5 4z"/>',
+    "tv":
+    '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 21h6"/>',
+    "gif":
+    '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14"/>',
+    "same":
+    '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+    "warning":
+    '<path d="M12 4l9.500 16h-19z"/><path d="M12 10v4M12 17h.01"/>',
     "text":
     '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
     "join":

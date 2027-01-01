@@ -357,7 +357,11 @@ class CaptionsPanel(QWidget):
         layout.addWidget(self.logo_options)
 
         # --- subtitles
-        layout.addWidget(self._heading(tr("Subtitles")))
+        # The subtitles are a tool of their own in the window: a page beside this one.
+        self.subtitles_page = QWidget()
+        layout = QVBoxLayout(self.subtitles_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         self.auto_button = QPushButton(tr("Make captions automatically…"))
         self.auto_button.setToolTip(
             tr(
