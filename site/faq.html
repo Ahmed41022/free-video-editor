@@ -53,7 +53,7 @@
 
     <details>
       <summary>Are my videos uploaded anywhere?</summary>
-      <div class="answer"><p>No. Everything runs on your computer. The app has no accounts, ads or tracking, and it doesn't send your files anywhere. It only goes online for an optional once-a-day check for a newer version (you can turn it off) and, if you use automatic captions, a one-time download of the speech model from Hugging Face. <b>Report a problem</b> opens your web browser on GitHub.</p></div>
+      <div class="answer"><p>No. Everything runs on your computer. The app has no accounts, ads or tracking, and it doesn't send your files anywhere. It only goes online to look for a newer version once a day (you can turn it off) and, if you use automatic captions, a one-time download of the speech model from Hugging Face. <b>Report a problem</b> opens your web browser on GitHub.</p></div>
     </details>
 
     <details>
@@ -71,17 +71,17 @@
 
     <details>
       <summary>Will it change or overwrite my original videos?</summary>
-      <div class="answer"><p>Never. Results are saved as new files next to the originals, like <code>name (phone).mp4</code>, and if a name is already taken the new file gets a number, like <code>file (1).mp3</code>. You can also pick a different folder in the <b>Save to</b> section.</p></div>
+      <div class="answer"><p>Never. Results are saved as new files next to the originals, like <code>name (phone).mp4</code>, and if a name is already taken the new file gets a number, like <code>file (1).mp3</code>. You can choose another folder at the bottom of the Export window, or in <b>Settings → Video</b>.</p></div>
     </details>
 
     <details>
       <summary>Which video formats work?</summary>
-      <div class="answer"><p>MP4, MOV, MKV, AVI, WEBM, M4V and other common video formats. It also opens audio files (MP3, M4A, AAC, WAV, FLAC, OGG, OPUS) so you can trim, cut or save them as MP3. Videos are exported as MP4, and audio as MP3.</p></div>
+      <div class="answer"><p>MP4, MOV, MKV, AVI, WEBM, M4V and other common video formats, photos, and sound (MP3, M4A, AAC, WAV, FLAC, OGG, OPUS). Videos are exported as MP4, or as WebM, MOV or a GIF if you ask for it, and sound as MP3.</p></div>
     </details>
 
     <details>
       <summary>My video won't play on my phone. Can this fix it?</summary>
-      <div class="answer"><p>Often, yes. Game recordings and screen captures commonly have a frame rate that keeps changing, which some phones refuse to play. Choose the <b>Play on phone (keeps the whole picture)</b> preset and click <b>Export</b>. See the <a href="guides.html#phone-fix">step-by-step guide</a>.</p></div>
+      <div class="answer"><p>Often, yes. Game recordings and screen captures commonly have a frame rate that keeps changing, which some phones refuse to play. Choose <b>Fix for my phone</b> on the start page. See the <a href="guides.html#phone-fix">step-by-step guide</a>.</p></div>
     </details>
 
     <details>
@@ -90,27 +90,27 @@
     </details>
 
     <details>
-      <summary>How do projects work? Is my work saved if the app crashes?</summary>
-      <div class="answer">
-        <p>The app opens on a home page. Choose <b>New project</b> (or add files and press <b>Ctrl+S</b>) to make a project: it keeps your files, each file's settings and the selected file, and you can close the app and carry on later from its card. A project is saved by itself while you work (at most every 30 seconds, and when you leave); the status bar says <b>Saving…</b> and then <b>Saved</b>. Project names must be different from each other (capitals don't count). If a video was moved or deleted it stays in the project, marked, and is kept when the project is saved again.</p>
-        <p>If you work without a project, a recovery copy is kept as you go. After a crash the home page offers <b>Recover the work from</b> that date. When you quit with files open outside a project, the app asks whether to save them as a project, discard them, or cancel.</p>
-        <p>To keep your history private, untick <b>Project → Show my projects on the home page</b> (or press <b>Hide</b> above the cards); nothing is deleted, and you can show them again the same way. To remove one project from the history, use <b>Delete</b> on its card: it removes only the project, never your videos.</p>
-        <p>Projects are small files in <code>%LOCALAPPDATA%\Free Video Editor\projects</code>. They don't contain your videos, and deleting a project never deletes a video.</p>
-      </div>
+      <summary>Do I have to save? What if the app crashes?</summary>
+      <div class="answer"><p>There is nothing to save. As soon as you change something, your work is kept by itself under the name of its first file, and has a card on the start page. Click its name at the top of the window to give it another one. If a video was moved or deleted it stays in the work, marked.</p>
+        <p>After a crash the start page offers to recover what you were doing.</p>
+        <p>To keep your recent work private, press <b>Hide</b> above the cards; nothing is deleted. <b>Delete</b> on a card removes only that work, never your videos.</p>
+        <p>It is kept in small files in <code>%LOCALAPPDATA%\Free Video Editor\projects</code>, which don't contain your videos.</p></div>
+    </details>
+
+    <details>
+      <summary>How do I get new versions?</summary>
+      <div class="answer"><p>The installed app gets them by itself: it looks once a day, downloads a new version in the background, and installs it when you say so or when you close the app, never during an export. The portable version only tells you, and you download it yourself. You can turn this off in <b>Settings → General</b>.</p></div>
     </details>
 
     <details>
       <summary>The preview says it is preparing a smooth preview. What is that?</summary>
-      <div class="answer">
-        <p>4K videos, very high bitrate videos and fast game recordings are hard to play in real time, so the editor plays a small copy of them instead and makes it in the background. Until it is ready you see a quick draft, with all of the sound but only a new picture every few seconds, so you can already listen, scrub and cut. The copy is only for watching: crops, the before/after picture and exports always use the original file. You can turn it off under <b>View → Smooth previews for large videos</b>.</p>
-        <p>The copy of the selected file gets the work. If you pick another file, the copy being made is paused where it is (not thrown away) and carries on when you come back, or when the other copy is finished. Paused copies may hold up to 10% of your PC's memory together (the oldest is dropped first if they would hold more), and one you don't come back to for 5 minutes is dropped to save memory.</p>
-        <p>To watch one file as it is, right-click it in the list and tick <b>Play this file as it is</b> (or use <b>View → Play the selected file as it is</b>). Its copy is paused, not cancelled, and carries on from there when you untick it. While a big original is playing like this, the other paused copies stay paused, so nothing adds to the load on your PC.</p>
-      </div>
+      <div class="answer"><p>4K videos and fast game recordings are hard to play in real time, so the editor makes a small copy in the background and plays that. Until it is ready you see a quick draft, with all of the sound but only a new picture every few seconds. The copy is only for watching: exports always use the original. Turn it off in <b>Settings → Video</b>.</p>
+        <p>To watch one file as it is, right-click it in the list and tick <b>Play this file as it is</b>.</p></div>
     </details>
 
     <details>
       <summary>Is the app available in Arabic?</summary>
-      <div class="answer"><p>Yes, from version 3.0. The app has a full Arabic interface that runs right to left, and it follows Windows automatically when Windows is set to Arabic. Change it at any time under <b>View → Language</b> (English, العربية or Same as Windows); the new language is used after the app restarts. The timeline and the video player stay left to right, because time runs that way in a video editor. The website is also <a href="ar/faq.html" hreflang="ar" lang="ar" dir="rtl">available in Arabic</a>.</p></div>
+      <div class="answer"><p>Yes. The whole app is in Arabic too and runs right to left. It follows Windows, or choose it in <b>Settings → General → Language</b>; the new language is used after the app restarts. The timeline and the picture stay left to right, because time runs that way in a video editor. The website is also <a href="ar/faq.html" hreflang="ar" lang="ar" dir="rtl">available in Arabic</a>.</p></div>
     </details>
 
     <details>
@@ -120,9 +120,7 @@
 
     <details>
       <summary>How do I report a problem or suggest something?</summary>
-      <div class="answer">
-        <p>Open an issue on <a href="https://github.com/Ahmed41022/free-video-editor/issues">GitHub</a>. In the app, <b>Help → Report a problem…</b> can take you there, and if an export failed, the <b>Details</b> button shows what went wrong. The app also writes a log file that you can attach; <b>Help → Open the log folder</b> opens it.</p>
-      </div>
+      <div class="answer"><p>Open an issue on <a href="https://github.com/Ahmed41022/free-video-editor/issues">GitHub</a>. In the app, <b>Help → Report a problem…</b> in the menu at the top can take you there with the details filled in, and you see everything before it is sent. If an export failed, <b>Details</b> beside it shows what went wrong.</p></div>
     </details>
 
     <details>

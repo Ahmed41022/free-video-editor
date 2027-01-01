@@ -2,14 +2,15 @@
 
 [![Tests](https://github.com/Ahmed41022/free-video-editor/actions/workflows/tests.yml/badge.svg)](https://github.com/Ahmed41022/free-video-editor/actions/workflows/tests.yml)
 
-A Windows video editor that reshapes, crops, cuts and joins videos into new MP4s, for example to fit a phone
-screen for Stories, Reels, TikTok or Shorts, changes their speed, adds fades, adjusts and steadies the picture,
-and turns videos into MP3 audio.
-Everything runs on your computer, and no files are ever uploaded. The app only goes online for an optional
-once-a-day check for a newer version (you can turn it off) and, if you use automatic captions, a one-time
-download of the speech model. "Report a problem" opens your web browser on the project's GitHub page.
+A free video editor for Windows. Cut videos, make them vertical for Reels and TikTok, get them under Discord's
+10 MB, write captions from the speech, hide a face, record your voice over them, or take the sound out as an MP3.
+In English and Arabic.
 
-![Free Video Editor editing a landscape video into a 9:16 phone video](docs/screenshot.png)
+Everything runs on your computer, and no files are ever uploaded. The app only goes online to look for a newer
+version once a day (you can turn it off) and, if you use automatic captions, for a one-time download of the speech
+model. "Report a problem" opens your web browser on the project's GitHub page.
+
+![The editor: a video of a sunset with a caption on it, the timeline below, and the Captions tool at the side](docs/editor.webp)
 
 ## Download
 
@@ -18,224 +19,167 @@ Get either file from the [latest release](https://github.com/Ahmed41022/free-vid
 - **`FreeVideoEditor-Setup-<version>.exe`**: the installer. It installs just for you (no administrator
   rights needed, or choose all users), adds a Start menu entry, optionally a desktop shortcut, and an
   "Open with Free Video Editor" entry for video and audio files. It doesn't change which app opens your files by
-  default. Remove it from Windows **Settings → Apps**.
+  default. New versions come by themselves. Remove it from Windows **Settings → Apps**.
 - **`FreeVideoEditor.exe`**: the portable version. Double-click it; nothing to install. It is one file that
-  unpacks itself to a temporary folder each time it starts, so it takes a few seconds longer to open (the
-  installer unpacks everything once, so the installed app opens faster).
+  unpacks itself to a temporary folder each time it starts, so it takes a few seconds longer to open. It tells you
+  when a newer version is out, and you download that yourself.
 
 Everything the app needs is built in either way. The installed program lists the licenses of the software
 it includes in Start menu → Free Video Editor → **Licenses**; they are also in [licenses/](licenses/).
 
-**Install with winget** (once the listing is approved in the Windows Package Manager):
+**Install with winget:**
 `winget install AhmedRagab.FreeVideoEditor`. The manifests are in [packaging/winget](packaging/winget/README.md).
 
 The website is also available [in Arabic](https://ahmed41022.github.io/free-video-editor/ar/) (الموقع بالعربية),
-and so is the app: see **Arabic interface** below.
+and so is the app.
 
 > Windows SmartScreen may warn about an unrecognized app the first time because the files aren't code-signed.
 > Click **More info → Run anyway**.
 > Code signing is being prepared; see [docs/code-signing.md](docs/code-signing.md).
 
-## Features
-
-**Home page and projects**
-- The app opens on a home page (the **Home** button and **Project → Back to projects** lead back to it). At the top are your projects as cards with a picture from the video, the name and the day it was last saved (day/month/year); below them, *Start with a feature* cards that open the editor on that feature (**Save as MP3** really sets the output to MP3, **Fit a file size** really picks a size limit, and so on) with the other settings folded
-- A project keeps the files, every file's settings and the selected file, so you can close the app and carry on later. It is saved by itself (at most every 30 seconds, and when you leave) and with **Ctrl+S**; the status bar says *Saving…* and then *Saved*. Project names are unique (capitals don't count). Files that were moved or deleted stay in the project, marked, and are kept when it is saved again
-- Work that isn't in a project is copied to a recovery file as you go, so a crash doesn't lose it: the home page offers *Recover the work from <date>*. Quitting with files open outside a project asks *Save as a project / Discard / Cancel*
-- **Project → Show my projects on the home page** (or **Hide** on the Projects heading) hides the project cards from the home page without deleting anything; a card's **Delete** removes just that project from your history, never a video
-- Changing the language restarts the app in the same project (or with the same unsaved work)
-- Projects are small JSON files in `%LOCALAPPDATA%\Free Video Editor\projects` (the XDG data folder on Linux); nothing about the videos is copied
-
-**Editor**
-- Video player with a timeline: thumbnails, audio waveform, and drag handles to trim
-- Cut sections out of the middle: split at the playhead, remove the parts you don't want, and drag the edges
-  of a cut on the timeline to adjust it (right-click the timeline for more). Playback skips the cut parts
-- Remove silences with one click: find the pauses in a talk or commentary, see how much shorter the video gets, and turn them into cuts you can still adjust
-- Join several files into one video, in list order: drag files in the list to reorder them
-- Crop box right on the video: drag it to choose what to keep, drag a corner (or scroll) to zoom
-- Before / after view that renders exactly what the export will look like, adjustments and looks included
-- **Smooth previews**: 4K and other very large or very fast videos play from a small copy that is made in the
-  background (see *Smooth previews* under **View**; exports always use the original). Until it is ready, a quick
-  draft plays, which has all of the sound but only shows a new picture every few seconds. The copy of the file you
-  select gets the work. If you pick another file meanwhile, the copy being made is paused where it is, not
-  thrown away, and carries on when you come back or when the other copy is done (the paused copies may hold
-  up to 10% of the PC's memory together, and the oldest is dropped first beyond that; one nobody comes
-  back to is dropped after 5 minutes). To play one file as it is, tick **Play this file
-  as it is** in its right-click menu (or **View → Play the selected file as it is**): its copy is paused, and
-  carries on from there when you untick it. While a big original is playing as it is, the other paused copies
-  stay paused, so that nothing adds to the load.
-- Undo and redo for every change, dark and light themes, and drag-and-drop of files and folders
-- Add a whole folder, with its subfolders if you want, and take or leave out files by name
-- **Arabic interface** (واجهة عربية) from version 3.0: every menu, label, tooltip, message and dialog is in Arabic and
-  the window runs right to left. It follows Windows by default (Arabic if Windows is set to Arabic, otherwise
-  English); choose **View → Language → English / العربية / Same as Windows** at any time, and restart the app to
-  switch. The timeline and the video player stay left to right, because time runs that way. Numbers are written
-  with the digits 0-9, and names like TikTok, MP4 and GIF stay in Latin letters. The translations are in
-  [`video_converter/locales/ar.json`](video_converter/locales/ar.json); a new text only needs an entry there
-- Each file keeps its own settings; **Apply to all files** copies them to the rest (each keeps its own crop,
-  trim, cuts, texts and subtitle file; the logo and the subtitle style are copied). Presets never touch the texts
-- Export queue that runs in the background with progress, time left, pause and resume, cancel and "show in folder".
-  A paused export uses no processor or graphics card time and carries on from the same frame, as long as the app
-  stays open
-- With an NVIDIA graphics card, exports that only crop, resize, cut, or change the speed or frame rate of an H.264 or
-  H.265 video are done by the card from start to end, and two exports run at once on a PC with 8 or more processor
-  threads and 16 GB of memory. Everything else works as before
-- Tells you when a newer version is out: once a day the app asks GitHub for the latest release (a plain request
-  that sends nothing but the app's name and version) and shows a small bar with **Download** and **Not now**.
-  Turn it off under **Help → Check for updates**
-
-**Video (MP4, H.265, WebM, MOV or GIF)**
-- Choose the **Format** under Video quality: MP4 with H.264 (plays everywhere, the default), MP4 with H.265
-  (smaller files, but older phones and programs can't play it), WebM (VP9 and Opus, for the web), MOV (H.264,
-  for Apple's apps and video editors), or an animated GIF (looping, no sound, at most 15 frames a second and
-  480 pixels wide by default; a note warns you when a GIF will run long enough to get big)
-- **Fit in a file size** for Discord (10 MB), WhatsApp (16 MB), email (25 MB) or any size you type: the picture
-  gets exactly what is left after the sound, in two passes, and a picture that can't look decent in that size
-  is made smaller (720p, 480p, 360p) with a note in the queue, or the export says it can't be done. The file
-  comes out at most that size, and usually within 3% of it
-- Save the frame at the playhead as a PNG or JPG with **Save frame** (Ctrl+Shift+S), with all your edits applied
-  and at the size the export has
-- Reshape for phones (9:16), square posts (1:1), portrait posts (4:5) or widescreen (16:9)
-- Crop to fill the frame, or fit the whole video with a blurred background or black bars
-- Rotate, mirror, remove the sound, and pick the size (up to 1080p, 1080p, 720p, 480p), frame rate and quality
-- Adjust brightness, contrast, saturation and gamma, sharpen, and reduce noise
-- One-click color looks: black and white, warm, cool, vintage and high contrast, on top of the adjustments
-- Stabilize shaky phone footage (light or strong). It runs when exporting, in two passes, so it takes longer
-  and the preview doesn't show it
-- Make videos play on your phone: a steady 60 or 30 fps frame rate (game recordings and screen captures often
-  vary, which some phones refuse to play) with phone-safe H.264 and AAC, in one click with the
-  **Play on phone** preset
-- One-click presets for Play on phone, TikTok / Reels / Shorts, Instagram, YouTube and WhatsApp status, plus
-  your own saved presets
-- Phone recordings that are stored sideways are detected and shown the right way up
-- Text on the video, as many pieces as you like: pick any installed font, size (as a share of the video's
-  height, so it looks the same at any resolution), color, outline, a box behind it, bold, alignment, where it
-  goes (drag it on the preview) and when it shows, with fade in and out. Arabic, Hebrew and other scripts
-  that run right to left are joined and ordered correctly. Times are on the finished video, after cuts and speed
-- A logo or watermark: any picture (a PNG with see-through parts works best), in a corner or dragged anywhere,
-  with its own size and opacity, shown for the whole video
-- Burned-in subtitles from an `.srt`, `.vtt` or `.ass` file made for the original video. They stay in sync
-  after cuts, a trim and speed changes. Choose the font, size, color, outline and top, middle or bottom
-- **Automatic captions**: *Make captions automatically…* under **Text and logo → Subtitles** listens to the
-  speech and writes it down as captions, in Arabic, English, French, Spanish, German, Turkish, Hindi, Urdu and
-  many other languages (or *Detect automatically*), optionally *translated to English*. It runs entirely on your
-  PC: the first time you use an accuracy level its speech model is downloaded once from Hugging Face (Fast 75 MB,
-  Balanced 141 MB, Accurate 464 MB), and after that no internet is needed. The captions are saved next to the video as `name.srt`,
-  burned in, and can be fixed in **Edit captions…** (words, times, delete). See [Automatic captions](#automatic-captions)
-- A thin track under the timeline shows when each text is on screen
-
-**Audio (MP3)**
-- 128 / 192 / 256 / 320 kbps or variable bitrate, keeping title and artist metadata
-
-**Both**
-- Trim to any range, e.g. from `0:15` to `1:02:30`, and cut out as many sections as you like
-- Speed from 0.25× to 4× with natural-sounding audio (the pitch stays the same), and play backwards
-- Fade in and out, with separate lengths for the picture and the sound
-- Sound tools, per file: make it louder or quieter (−20 to +20 dB), make the loudness even (−14 LUFS, like
-  YouTube and Spotify; it measures first and then applies, so it takes a little longer), and reduce background
-  noise (light or strong)
-- Background music from any audio file: set how loud it is next to the video's own sound, let it lower itself
-  when people talk, and have it repeat if it is shorter than the video. It is laid over the finished result, so
-  it follows your cuts, speed changes and joins, and fades out over the last 2 seconds. A video with no sound of
-  its own just gets the music. Removing the sound removes the music too
-- Never overwrites anything: edits are saved as `name (phone).mp4`, `name (square).mp4`, …,
-  and existing names get a number (`file.mp3` becomes `file (1).mp3`)
-- Accepts MP4, MOV, MKV, AVI, WEBM, M4V and other common video formats, and audio files (MP3, M4A, AAC, WAV,
-  FLAC, OGG, OPUS) to trim, cut or save as MP3
-
 ## How to use
 
-0. Start from the home page: open a project, or pick a feature, or just add files (opening the app with files, or sending files to it, goes straight to the editor)
-1. Click **Add files** or **Add folder**, or drop videos onto the window (or onto the exe). For a
-   folder you can include its subfolders and choose which names to take (see below)
-2. Pick a file, then choose a preset or set the shape, crop, picture, trim, cuts, speed, fades, text and sound on the right
-3. Click **Export** (or **Export all**); exports run in the queue at the bottom while you keep working
+1. **Start.** Drop your videos on the start page, or choose a job (**Cut it**, **Make it smaller**, **Make it
+   vertical**, **Add captions**, **Get the sound**, **Fix for my phone**) and then your files. Files can also be
+   dropped right on a job.
+2. **Edit.** The six tools are at the side: **Shape**, **Picture**, **Text**, **Captions**, **Sound** and **Speed**.
+   Cutting happens on the timeline below the picture.
+3. **Export.** Press **Export** and say where the video is going. It is saved next to the original as a new file, and
+   you can go on working meanwhile.
 
-To make one video from several files, put them in the order you want (drag them in the list), select the
-ones to join (or none, to join them all) and click **Join into one**. Each clip keeps its own crop, cuts,
-speed, fades, volume and noise reduction; the result takes its size, frame rate, quality, even loudness and
-background music from the first clip, and clips of another shape get black bars. If the first clip is set to
-MP3, you get one MP3 instead.
+There is nothing to save: your work is kept by itself. Can't find something? Press **Ctrl+K** and type a word for it,
+like "blur" or "mp3".
 
-### Adding a folder
+![The start page: a place to drop videos, six jobs with a picture of each, and cards of recent work](docs/start-page.webp)
 
-**Add folder** (or dropping a folder on the window) shows the videos and audio files it would add before it adds them:
+## Features
 
-- **Include files in subfolders** looks in every folder inside it too. The choice is remembered. Hidden folders and
-  links to other folders are skipped.
-- **Name contains** takes only the files with that text in their name, and **Name doesn't contain** leaves files out:
-  `(phone-ready)` there skips the copies you already made. Capital letters don't matter. Put commas between
-  several words (one of them is enough), and use `*` for any text and `?` for any one character: `*_final` finds
-  names that end in `_final`.
+### The start page and your work
+
+- As soon as you change something, your work is kept by itself under the name of its first file, and has a card on the
+  start page. Click its name at the top of the window to give it another one
+- A piece of work keeps the files, every file's settings and the order; your videos themselves are never copied.
+  Files that were moved or deleted stay in it, marked
+- After a crash the start page offers **Recover**
+- **Hide** takes your recent work off the start page without deleting anything; **Delete** on a card removes only that
+  work, never a video
+- It is kept in small files in `%LOCALAPPDATA%\Free Video Editor\projects` (the XDG data folder on Linux)
+
+### Cutting
+
+- **Split**, **Cut out**, **Start here** and **End here** on the timeline; playback skips what is cut, and **Put back**
+  on a cut brings it back
+- Drag over the timeline to mark a part, then cut it out, keep only that, change its speed, or hide something in it
+- Hold Ctrl and turn the mouse wheel to look closer
+- **Remove silences…** (in the **…** menu above the timeline) finds the pauses in a talk and cuts them out
+- **Exact times…** in the same menu takes a typed start and end, like `0:15` or `1:02:30`
+- **Fast, without any loss of quality**: when you only cut, export to **Same size and shape** with this ticked. The
+  video is copied instead of made again, in seconds (MP4, MOV, MKV, WebM, M4V and TS). A part can start a little
+  earlier than where you cut, because a copy has to start at a full picture
+
+### Several files
+
+- Select several, and what you change goes to all of them. Cuts, hidden areas, captions and recordings stay with the
+  file on screen
+- **One video** puts the files together in the order of the list (drag them to change it). Put a crossfade or a fade
+  through black between two of them, and press **Watch all** to see the whole before you export
+- Photos can go between the videos, each for as long as you like
+- Add a whole folder, with its subfolders and only some names if you want
+
+### Shape and picture
+
+- Vertical (9:16), square (1:1), portrait (4:5) or wide (16:9): crop to fill it, or show everything with blurred or
+  black sides. Drag the box on the picture, and a corner or the mouse wheel to zoom
+- Turn and mirror; phone videos that are stored sideways are shown the right way up
+- Brightness, contrast, saturation, midtones, sharpness and grain, and looks: black and white, warm, cool, vintage and
+  high contrast
+- **Steady shaky video** works while exporting, in two passes, so it takes longer and the preview doesn't show it
+- **Hide something**: cover a face, a name or a number plate with blur, blocks or black, for as long as you choose
+- Fade the picture in and out
+- **Result** (or the B key) shows the picture exactly as it will be
+
+### Text and captions
+
+- Text on the video, as much as you like: any installed font, size, color, outline, a box behind it, where it goes
+  (drag it) and when it shows. Arabic, Hebrew and other scripts that run right to left are joined and ordered correctly
+- A logo or watermark, in a corner or anywhere
+- **Automatic captions** in Arabic, English, French, Spanish, German, Turkish, Hindi, Urdu and many more languages,
+  written down on your own PC. See [Automatic captions](#automatic-captions)
+- Or a caption file you have: `.srt`, `.vtt` or `.ass`. Captions follow your cuts and speed, and you see them on the
+  picture as they will be in the finished video
+
+### Sound and speed
+
+- **Record your voice** over the video; the video's own sound can lower itself while you speak
+- Music behind the video, which repeats if it is shorter and can lower itself when people talk
+- Louder or quieter, less background noise, and quiet and loud parts made even (−14 LUFS, like YouTube and Spotify)
+- Recordings with several sound tracks (a game and a microphone, say): choose which are heard, or mix them. Move the
+  sound when it is out of step with the picture
+- Speed from 0.25× to 4× for the whole video or one part of it, and backwards. The voice keeps its pitch
+
+### Export
+
+![The Export window asks where the video is going: phone, Reels, YouTube, Discord, WhatsApp, email, just the sound, a GIF, or the same size and shape](docs/export.webp)
+
+| Where it is going | What you get |
+| --- | --- |
+| My phone | The whole picture, up to 1080p, a steady 60 frames a second that phones play: `name (phone-ready).mp4` |
+| Reels, TikTok, Shorts | Vertical, 1080 × 1920: `name (phone).mp4` |
+| YouTube | Wide, in full size and high quality |
+| Discord, WhatsApp, Email | Under 10, 16 or 25 MB for each file. A long video gets a smaller picture so that it fits |
+| Just the sound | An MP3, 128 to 320 kbps or variable, with the title and artist kept |
+| GIF | A looping picture without sound, best for a few seconds |
+| Same size and shape | High quality, nothing changed but your edits |
+
+- **All options** has the rest: H.264, H.265, WebM, MOV, the size, the frame rate, the quality, any size in MB. A mix
+  you use often can be kept as a button of its own
+- Exports run in the background with the time left. They can be paused, where they use no processor time and carry on
+  from the same frame as long as the app stays open, and a failed one can be tried again
+- Uses an NVIDIA, AMD or Intel graphics card when there is one that can help
+- **Save this picture…** (Ctrl+Shift+S) saves the picture at the playhead as a PNG or JPG
+- Nothing is ever overwritten: a name that is taken gets a number, like `file (1).mp3`
+- Opens MP4, MOV, MKV, AVI, WEBM, M4V and other common formats, photos, and sound (MP3, M4A, AAC, WAV, FLAC, OGG, OPUS)
+
+### The app
+
+- English and Arabic (واجهة عربية كاملة من اليمين إلى اليسار). It follows Windows, or choose in **Settings**. The
+  timeline stays left to right, because time runs that way. The texts are in
+  [`video_converter/locales/ar.json`](video_converter/locales/ar.json)
+- Dark and light; undo and redo for every change
+- **Smooth previews**: 4K and other very large videos play from a small copy that is made in the background; exports
+  always use the original. To watch one file as it is, right-click it and tick **Play this file as it is**
+- New versions: once a day the app asks GitHub for the latest release, a plain request that sends nothing but the
+  app's name and version. The installed app downloads it in the background, checks it against the release's SHA-256,
+  and installs it when you say so or when you close the app, never during an export. Turn it off in **Settings**
+
+## More about some things
 
 ### Videos that won't play on your phone
 
-Game recordings and screen captures often have a frame rate that changes from moment to moment (and says it
-could be 120 fps), and some phones just say the video is unsupported. To fix one:
-
-1. Add the video and pick it in the list. If its frame rate is the problem, a note under **Frame rate** in
-   **Video quality** says so.
-2. Choose the **Play on phone (keeps the whole picture)** preset. It keeps the video's shape and sound, makes it
-   no bigger than 1080p, and gives it a steady 60 fps. To use 30 fps instead, change **Frame rate** to
-   **Steady 30 fps**.
-3. Click **Export**. The result is saved next to the original as `name (phone-ready).mp4`.
-
-To convert a whole folder, add the folder, choose the preset for one file, click **Apply to all files**, then
-**Export all**. A video that is slower than the rate you choose keeps its own rate (a 30 fps video stays at 30 fps
-with Steady 60), and the original is never changed.
+Game recordings and screen captures often have a frame rate that changes from moment to moment, and some phones just
+say the video is unsupported. Choose **Fix for my phone** on the start page, pick the videos, and press **Export**. The
+copies have a steady 60 frames a second with phone-safe H.264 and AAC. For 30, change **Frame rate** under **All
+options** to **Steady 30 fps**. A video that is slower than that keeps its own rate, and the original is never changed.
 
 ### Videos that are too big to send
 
-Discord, WhatsApp and email refuse big files. Under **Video quality**, set **Quality** to **Fit in a file size** and
-choose **Discord (10 MB)**, **WhatsApp (16 MB)**, **Email (25 MB)** or **Custom…**. The note under it says what the
-picture will get; a long video in a small size is made smaller (720p, 480p or 360p), and the queue tells you when
-that happened. If even the smallest size would look terrible, the panel says how much of the video would fit, so
-you can cut it shorter or pick a bigger size. Sizes count a megabyte as a million bytes, the way they are
-advertised, so a "10 MB" file is under the limit however the other end counts it.
+Choose **Make it smaller** on the start page, or **Discord**, **WhatsApp** or **Email** when you export. For another
+size, set **Quality** under **All options** to **Fit in a file size**. The picture gets what is left after the sound, in
+two passes, and a picture that can't look decent in that size is made smaller (720p, 480p or 360p). The file comes out
+under that size, usually within 3% of it. A file that is too long to fit is named and left out. Sizes count a megabyte
+as a million bytes, the way they are advertised.
 
-### Keyboard shortcuts
+### Adding a folder
 
-| Key | Action |
-| --- | --- |
-| Space | Play / pause |
-| J / L | Back / forward 5 seconds |
-| ← / → | Previous / next frame (hold Shift for 1 second) |
-| I / O | Start / end the trim at the playhead |
-| S | Split at the playhead |
-| X | Cut out the part under the playhead |
-| B | Before / after view |
-| Ctrl+Z / Ctrl+Y | Undo / redo |
-| Ctrl+O | Add files |
-| Ctrl+S | Save the project (or make one of the open files) |
-| Ctrl+E / Ctrl+Shift+E | Export the selected file / export all |
-| Ctrl+Shift+S | Save the frame at the playhead as a PNG or JPG |
-| Ctrl+J | Join the files into one |
-
-## Running from source
-
-Requires Python 3.9+, the packages in `requirements.txt` (`pip install -r requirements.txt`), and ffmpeg
-(`winget install Gyan.FFmpeg`, `brew install ffmpeg`, `sudo apt install ffmpeg`, or `pip install imageio-ffmpeg`). The app looks for ffmpeg in the `FFMPEG_PATH` environment variable, then on your `PATH`,
-then in `imageio-ffmpeg`.
-
-```bash
-python -m video_converter
-```
-
-**Text, logo and subtitles.** Open **Text and logo** on the right and click **Add text**. Drag the text on the
-preview to move it (the logo too); **Use playhead** sets when it appears and disappears, measured on the finished
-video. In a joined export each clip has its own texts, timed within that clip. Subtitle files are timed for the
-original video, so choose one only for the video it belongs to (a file in an old code page is read as Windows-1252).
-Emoji need a font that has them and show as boxes in most fonts. The text goes over the picture last: a look
-doesn't tint it and a fade to black doesn't hide it. The preview under **Before / after** is made with the same
-filters as the export.
-
-On Windows you can also double-click **`Free Video Editor.pyw`**.
+**Choose a folder** (or dropping one on the window) shows the files it would add before it adds them. **Include files in
+subfolders** looks in every folder inside it too. **Only some names…** takes only the files with some text in their
+name, or leaves files out: `(phone-ready)` there skips the copies you already made. Put commas between several words,
+and use `*` for any text and `?` for any one character.
 
 ### Automatic captions
 
-Select a video with speech, open **Text and logo**, and under **Subtitles** click **Make captions
-automatically…**. Choose the language (or leave it on *Detect automatically*) and how accurate to be, tick
-**Translate to English** if you want the captions in English whatever is spoken, and click **Start**.
+Open **Captions** and press **Make captions**. Choose the language (or leave it on *Detect automatically*) and how
+accurate to be, and tick **Translate to English** if you want them in English whatever is spoken.
 
 | Level | Download (once) | Good for |
 | --- | --- | --- |
@@ -246,24 +190,58 @@ automatically…**. Choose the language (or leave it on *Detect automatically*) 
 - **Everything runs on your PC.** The speech models are not part of the program. The first time you pick a level,
   its model is downloaded once from Hugging Face (the official `Systran/faster-whisper-*` repositories, over
   HTTPS; no other site is contacted for this) into `%LOCALAPPDATA%\Free Video Editor\models`. Each file is checked
-  against a SHA-256 hash that is built into the program, a download can be cancelled and picks up where it
-  stopped, and a model that doesn't check out is never used. After that, captions work with no internet. Delete
-  that folder to get the space back.
-- **What is listened to**: the sound of the original file inside your trim (cuts are ignored, so if you put a cut
-  part back its captions are there). The captions are timed for the original video, so they stay in sync through
-  cuts, trims and speed changes just like any subtitle file.
-- **The result** is saved as `name.srt` next to the video (`name (1).srt` if that exists) and added as the video's
-  burned-in subtitles, in one undo step. Change the look (font, size, color, place) in the same section.
-  **Edit captions…** opens a table where you can fix words, change times and delete captions; saving rewrites the
-  `.srt` and is one undo step. Arabic and other right-to-left captions are shown correctly.
-- Captions are cut into lines of at most 42 characters, two lines at most, between about 1 and 6 seconds,
-  breaking at pauses and punctuation. Music and silence are skipped. It needs a video with a sound track; a
-  video with no speech gives a message instead of captions. Very long videos take a while (the Balanced level is
-  usually several times faster than real time on a modern PC); **Cancel** stops within a few seconds.
-- Errors are explained in the window: no internet on the first use, a full disk, a video with no sound.
+  against a SHA-256 hash that is built into the program, and a download can be cancelled and picks up where it
+  stopped. After that, captions work with no internet. **Settings → Captions** shows what is on this PC and deletes it.
+- **What is listened to**: the original file between its start and end (cuts are ignored, so if you put a cut part back
+  its captions are there).
+- **The result** is saved as `name.srt` next to the video (`name (1).srt` if that exists) and put on the video, in one
+  undo step. **Edit captions…** opens a table: click words or times to change them, Enter goes to the next caption, and
+  captions can be added and deleted.
+- Captions have lines of at most 42 characters, two lines at most, between about 1 and 6 seconds, breaking at pauses
+  and punctuation. Very long videos take a while (the Balanced level is usually several times faster than real time on
+  a modern PC); **Cancel** stops within a few seconds.
 
 From the command line, `--auto-captions` writes the `.srt` and burns it into the exported video, and
 `--captions-only` just writes the `.srt` (see the table below).
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Play and pause |
+| J / L | Back and forward 5 seconds |
+| ← / → | One frame back and forward (with Shift: one second) |
+| Home | Go to the start |
+| I / O | Start and end the video here |
+| S | Split here |
+| X | Cut out the marked part or this piece |
+| B | Show the finished picture |
+| Ctrl+wheel | Look closer at the timeline |
+| Ctrl+Z / Ctrl+Y | Undo and redo |
+| Ctrl+O | Add files |
+| Ctrl+A | Select all files (in the list) |
+| Ctrl+E | Export |
+| Ctrl+K | Find anything |
+| Ctrl+Shift+S | Save this picture |
+| Ctrl+, | Settings |
+
+### Coming from version 3
+
+The first start of version 4 copies your projects and own presets to a folder called `projects before 4.0` and then
+uses them as they are. New files now keep their own shape; before, they started cropped to 9:16. **Export all** and
+**Join into one** are gone: select the files and press **Export**, or switch the list to **One video**.
+
+## Running from source
+
+Requires Python 3.9+, the packages in `requirements.txt` (`pip install -r requirements.txt`), and ffmpeg
+(`winget install Gyan.FFmpeg`, `brew install ffmpeg`, `sudo apt install ffmpeg`, or `pip install imageio-ffmpeg`). The
+app looks for ffmpeg in the `FFMPEG_PATH` environment variable, then on your `PATH`, then in `imageio-ffmpeg`.
+
+```bash
+python -m video_converter
+```
+
+On Windows you can also double-click **`Free Video Editor.pyw`**.
 
 ### Command line
 
@@ -373,7 +351,7 @@ downloaded on the PC.
 GitHub runs the whole suite on every push and pull request, on Windows and on Linux (`.github/workflows/tests.yml`).
 
 **In parallel.** `python -m tests` runs the same tests on several processes, which is several times faster
-(measured on one PC with 8 workers: about 75 seconds, against 8 minutes for `unittest discover`). It finds exactly the tests `unittest discover` finds, runs each test
+(measured on one PC with 8 workers: about 3 minutes for 2,340 tests). It finds exactly the tests `unittest discover` finds, runs each test
 class on one worker (so the class's setup runs once), and prints like `unittest`: the failures, then `Ran N tests`,
 then `OK` or `FAILED`. The exit code is 1 if a test fails, errors or a worker dies.
 
@@ -407,10 +385,13 @@ public name is re-exported from the package's `__init__.py`, so `from video_conv
 | `video/` | video exports: `VideoEdit` and its choices, the picture's geometry and filter graph, the ffmpeg command lines, fitting a file size, exporting, joining, single frames |
 | `captions/` | text, logo and subtitles drawn into the picture: settings, filter escaping, reading subtitle files in any encoding, retiming |
 | `cli/` | the command line (`python -m video_converter file.mp4 ...`); `__main__.py` only starts it or the app |
-| `ui/main_window/` | the editor window: `MainWindow` is put together from one mixin per area (layout, library, selection, editing, captions, previews, playback, exporting, updates, ...) |
-| `ui/inspector/` | the settings panel on the right |
-| `ui/home.py`, `ui/features.py` | the home page (project cards, feature cards) and the list of features it offers |
-| `projects.py` | projects and the recovery copy: one JSON file per project, atomic writes, unique names, dates |
+| `ui/main_window/` | the window: `MainWindow` is put together from one mixin per area (layout, library, selection, several files, the whole video, editing, captions, voice, previews, playback, exporting, updates, ...) |
+| `ui/inspector/` | the tools' panels |
+| `ui/home.py`, `ui/job_tiles.py` | the start page: recent work, and the jobs with their painted pictures |
+| `ui/dialogs.py` | the one frame all dialogs and questions use |
+| `ui/export_window.py`, `ui/settings_window.py`, `ui/search.py` | Export, Settings and Find anything |
+| `destinations.py` | where a video can go, and the export options of each |
+| `projects.py` | the work that is kept and the recovery copy: one JSON file each, atomic writes, unique names, dates |
 
 Other modules (`project`, `timing`, `jobs`, `gpu`, `i18n`, ...) are single files. The style is PEP 8 with
 99 columns, checked by flake8 and formatted by yapf (both set up in `setup.cfg` and pinned in
