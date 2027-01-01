@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QTextEdit, QWidget,
 )
 
+from .. import title_bar
+
 FRAME_STEP = 1 / 30
 # What the keys do while the whole video is shown: play it, not cut it.
 PLAY_KEYS = (
@@ -43,6 +45,8 @@ class ShortcutsMixin:
         return False
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Show and title_bar.has_bar(obj):
+            title_bar.match(obj)
         if event.type() != QEvent.Type.KeyPress or not self.isActiveWindow() or event.modifiers(
         ) & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
             return super().eventFilter(obj, event)

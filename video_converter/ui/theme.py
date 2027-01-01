@@ -142,14 +142,18 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QPushButton#statusBad {{ background: {c['raised']}; color: {c['danger']};
                                  border-color: {c['danger']}; }}
         QPushButton#chip {{ padding: 4px 8px; }}
-        QPushButton#pill {{ border-radius: 18px; padding: 9px 16px; }}
         QPushButton#link {{ background: transparent; color: {c['tint_text']}; padding: 4px 6px; }}
         QPushButton#link:hover {{ text-decoration: underline; }}
         QPushButton#card, QFrame#card {{ background: {c['raised']}; border-radius: 12px;
                                          padding: 0; text-align: left; }}
-        QPushButton#card:hover {{ background: {c['hover']}; }}
         QPushButton#card:checked {{ background: {c['tint']}; border-color: {c['accent']}; }}
         QPushButton#card:focus {{ border-color: {c['focus']}; }}
+        QPushButton#job {{ background: {c['raised']}; border-radius: 12px; padding: 0; }}
+        QPushButton#job:hover, QPushButton#card:hover {{ background: {c['hover']};
+                                                         border-color: {c['border']}; }}
+        QPushButton#job:pressed {{ background: {c['pressed']}; }}
+        QPushButton#job:focus {{ border-color: {c['focus']}; }}
+        QPushButton#job[over="true"] {{ background: {c['tint']}; border-color: {c['accent']}; }}
 
         QToolButton {{ background: transparent; border: 2px solid transparent; border-radius: 8px;
                        padding: 5px; color: {c['text']}; }}
@@ -247,7 +251,11 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QLabel#heading {{ font-weight: 600; }}
         QLabel#panelTitle {{ font-size: 12pt; font-weight: 600; }}
         QLabel#windowTitle {{ font-size: 16pt; font-weight: 600; }}
-        QLabel#homeTitle {{ font-size: 22pt; font-weight: 600; }}
+        QLabel#homeTitle {{ font-size: 18pt; font-weight: 600; }}
+        QLabel#homeTitle[look="tall"] {{ font-size: 22pt; }}
+        QLabel#homeTitle[look="low"] {{ font-size: 14pt; }}
+        QLabel#jobTitle {{ font-size: 11pt; font-weight: 600; }}
+        QLabel#onTint {{ color: {c['tint_text']}; font-weight: 600; }}
         QLabel#cardTitle {{ font-weight: 600; }}
         QLabel#cardPicture {{ background: {c['video_bg']}; border-radius: 10px; }}
         QLabel#error {{ color: {c['danger']}; }}
@@ -265,6 +273,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QFrame#drop {{ background: {c['panel']}; border: 2px dashed {c['border']};
                        border-radius: 20px; }}
         QFrame#drop[over="true"] {{ border-color: {c['accent']}; background: {c['tint']}; }}
+        QFrame#recovery {{ background: {c['tint']}; border-radius: 12px; }}
         QFrame#rule {{ background: {c['line']}; max-height: 1px; min-height: 1px; border: none; }}
     """
 

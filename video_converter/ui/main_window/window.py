@@ -52,6 +52,7 @@ class Signals(QObject):
     afterReady = Signal(int, object)  # request token, QImage or error text
     stillReady = Signal(
         object, object)  # item, the first picture of its video (a QImage) to show meanwhile
+    projectPictureReady = Signal(str, str, str)  # the project, the file it is of, the picture
     gpuReady = Signal(object)  # the graphics card's name, or None if there is none
     proxyProgress = Signal(object, float)  # item, how much of its smooth preview is made
     proxyDone = Signal(object, object, str)  # item, the preview copy or None, why not
@@ -117,6 +118,7 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         self.signals = Signals()
         self.signals.loaded.connect(self._on_loaded)
         self.signals.thumbsRead.connect(self._on_thumbs_read)
+        self.signals.projectPictureReady.connect(self._on_project_picture)
         self.signals.waveRead.connect(self._on_wave_read)
         self.signals.afterReady.connect(self._on_after_ready)
         self.signals.stillReady.connect(self._on_still_ready)

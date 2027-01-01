@@ -162,16 +162,16 @@ def extract_thumbnails(
 def extract_still(
         ffmpeg: str, source: Path, target: Path, at: float = 0.0, long_side: int = 960,
         registry: Optional[ProcessRegistry] = None, timeout: float = STILL_TIMEOUT) -> bool:
-    """Save one upright frame of `source` as a PNG no more than `long_side` pixels on its longer
-    side (a placeholder picture to show while a smooth preview is made). Returns whether the file
-    was written."""
+    """Save one upright frame of `source` as a PNG or a JPEG (by its name), no more than
+    `long_side` pixels on its longer side: a placeholder to show while a smooth preview is made, or
+    a project's picture. Returns whether the file was written."""
     target.parent.mkdir(parents=True, exist_ok=True)
     target.unlink(missing_ok=True)
     scale = f"scale='if(gt(iw,ih),min({long_side},iw),-2)':'if(gt(iw,ih),-2,min({long_side},ih))'"
     cmd = [
         ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-ss",
         f"{max(at, 0.0):.3f}", "-i",
-        str(source), "-map", "0:v:0", "-frames:v", "1", "-vf", scale, "-update", "1",
+        str(source), "-map", "0:v:0", "-frames:v", "1", "-vf", scale, "-q:v", "3", "-update", "1",
         str(target)
     ]
     try:

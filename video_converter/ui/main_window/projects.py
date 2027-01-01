@@ -9,20 +9,24 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QSettings, QSize, QTimer
+from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from ... import APP_NAME
+from ...core import is_photo_file
 from ...i18n import isolate, tr
+from ...media import extract_still, probe_file
 from ...project import ClipSettings
 from ...projects import (
-    DuplicateName, FileEntry, InvalidName, ProjectData, ProjectError, ProjectStore, Recovery,
-    clean_name, default_folder, format_date_time,
+    DuplicateName, FileEntry, InvalidName, ProjectData, ProjectError, ProjectInfo, ProjectStore,
+    Recovery, clean_name, default_folder, format_date_time,
 )
 from .items import MediaItem
 
 log = logging.getLogger(__name__)
 
+CARD_PICTURE = 640  # a project's picture: pixels on its longer side
 AUTOSAVE_SECONDS = 30.0  # a project is written at most this often
 AUTOSAVE_QUIET = 1.5  # ...but the first change after a rest is written after this long
 SAVED_AFTER_MS = 400  # how long "Saving…" shows before "Saved" (the write itself is instant)
@@ -55,6 +59,7 @@ class ProjectsMixin:
         self._keep_work = False  # it was recovered: worth keeping as it is
         self._work_handed_over = False  # a restarted copy took the work: write nothing more
         self._recovery_written = False
+        self._pictures_tried: set[tuple[str, str]] = set()  # (project, file), in this run
         self._autosave_timer = QTimer(self, singleShot=True, timeout=self._autosave)
         self._saved_timer = QTimer(self, singleShot=True, timeout=self._show_saved)
         self._clear_timer = QTimer(self, singleShot=True, timeout=self._clear_saved)
@@ -89,6 +94,68 @@ class ProjectsMixin:
             data.thumbnail_of = str(first.path)
         except OSError as exc:
             log.info("Could not keep the project picture: %s", exc)
+
+    def make_project_pictures(self, projects: list[ProjectInfo]) -> None:
+        """What is copied from the timeline (see `_write_thumbnail`) is far too small for a card
+        on the start page: read a good picture from the video itself, in the background, once."""
+        wanted = [
+            info for info in projects
+            if info.source and (info.id, info.source) not in self._pictures_tried
+            and not self._big_enough(info.thumbnail)
+        ]
+        if not wanted or self.closed:
+            return
+        self._pictures_tried.update((info.id, info.source) for info in wanted)
+
+        def work() -> None:
+            for info in wanted:
+                if self.closed:
+                    break
+                target = self.tmpdir / f"picture-{info.id}.jpg"
+                if self._optionally(self._read_project_picture, self.ffmpeg, Path(info.source),
+                                    target) and not self.closed:
+                    self.signals.projectPictureReady.emit(info.id, info.source, str(target))
+            self._remove_tmpdir_if_closed()
+
+        try:
+            self.loader.submit(work)
+        except RuntimeError:  # the loader is already shut down
+            pass
+
+    @staticmethod
+    def _big_enough(picture: Optional[Path]) -> bool:
+        size = QImageReader(str(picture)).size() if picture is not None else QSize()
+        return max(size.width(), size.height()) >= CARD_PICTURE
+
+    def _read_project_picture(self, ffmpeg: str, source: Path, target: Path) -> bool:
+        """(On a worker thread.) Returns whether there is a picture."""
+        if not source.is_file():
+            return False
+        if is_photo_file(source):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            return self._photo_picture(source, CARD_PICTURE).save(str(target), "JPG", 88)
+        info = probe_file(ffmpeg, source, self.procs)
+        return info.has_video and extract_still(
+            ffmpeg, source, target, (info.duration or 0) / 2, CARD_PICTURE, self.procs)
+
+    def _on_project_picture(self, ident: str, source: str, made: str) -> None:
+        if self.closed:
+            return
+        target = self.projects.thumbnail_path(ident)
+        try:
+            # (it may have been deleted, or its first file may be another one, in the meantime)
+            if self.projects.load(ident).picture_source() != source:
+                return
+            temp = target.with_name(target.name + ".tmp")
+            shutil.copyfile(made, temp)
+            temp.replace(target)
+        except (OSError, ProjectError) as exc:
+            log.info("Could not keep the project picture: %s", exc)
+            return
+        finally:
+            Path(made).unlink(missing_ok=True)
+        if self.home is not None:
+            self.home.set_picture(ident, target)
 
     def _thumbnails_ready(self, item: MediaItem) -> None:
         """A file's thumbnails exist now: a project that has no picture yet gets one."""

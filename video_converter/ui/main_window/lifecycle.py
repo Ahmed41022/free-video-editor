@@ -36,7 +36,19 @@ class LifecycleMixin:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
             if self.home is not None:
-                self.home.set_drop_target(True)
+                self.home.set_drop_target(True, self._job_under(event))
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            if self.home is not None:
+                self.home.set_drop_target(True, self._job_under(event))
+
+    def _job_under(self, event) -> str:
+        """The job on the start page that files are dragged over, or ""."""
+        if not self.at_home or self.home is None:
+            return ""
+        return self.home.job_at(self.mapToGlobal(event.position().toPoint()))
 
     def dragLeaveEvent(self, event) -> None:
         if self.home is not None:
@@ -44,6 +56,7 @@ class LifecycleMixin:
         super().dragLeaveEvent(event)
 
     def dropEvent(self, event) -> None:
+        job = self._job_under(event)
         if self.home is not None:
             self.home.set_drop_target(False)
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
@@ -52,18 +65,19 @@ class LifecycleMixin:
             if any(path.is_dir() for path in paths):
                 # The questions about folders wait until the drop is over: the program the files
                 # come from stands still until then.
-                QTimer.singleShot(0, self, lambda: self._add_dropped(paths))
+                QTimer.singleShot(0, self, lambda: self._add_dropped(paths, job))
             else:
-                self.add_paths(paths)
+                self.add_for_job(job, lambda: self.add_paths(paths))
 
-    def _add_dropped(self, paths: list[Path]) -> None:
+    def _add_dropped(self, paths: list[Path], job: str = "") -> None:
         folders = [path for path in paths if path.is_dir()]
         if self.closed:
             return
         if folders:
-            self.add_folders(folders, [path for path in paths if path not in folders])
+            files = [path for path in paths if path not in folders]
+            self.add_for_job(job, lambda: self.add_folders(folders, files))
         else:  # gone since they were dropped
-            self.add_paths(paths)
+            self.add_for_job(job, lambda: self.add_paths(paths))
 
     def closeEvent(self, event) -> None:
         if self.recorder is not None and not self._restarting:

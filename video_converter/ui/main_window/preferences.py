@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ... import APP_NAME, autoupdate, i18n, updates
 from ...i18n import tr
-from .. import language, theme
+from .. import language, theme, title_bar
 from .windows import GPU_KEY
 
 
@@ -158,6 +158,7 @@ class PreferencesMixin:
         self.theme_choice = choice
         self.store.setValue("theme", choice)
         self.theme_mode = theme.apply_theme(QApplication.instance(), choice)
+        title_bar.match_all()
         self.timeline._layer = None
         self.refresh_icons()
         for widget in (self.view, self.timeline):

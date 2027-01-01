@@ -388,8 +388,9 @@ class SaveAndOpenTests(WindowCase):
         self.assertIn("Holiday", card.title.text())
         self.assertIsNotNone(card.info.thumbnail)
         self.assertFalse(card.picture.pixmap().isNull())
-        self.assertLessEqual(card.picture.pixmap().width(), 200)
-        self.assertRegex(card.date.text(), r"\d\d/\d\d/\d{4}")
+        self.assertLessEqual(card.picture.pixmap().width(), card.picture.width())
+        self.assertIn("Today", card.date.text())
+        self.assertRegex(card.toolTip(), r"\d\d/\d\d/\d{4}")
         card.click()
         self.assertFalse(window.at_home)
 
@@ -401,13 +402,13 @@ class SaveAndOpenTests(WindowCase):
         window.show_home()
         self.assertTrue(window.home.loading)  # the page is up before every card is made
         self.assertTrue(pump(10, lambda: not window.home.loading))
-        self.assertEqual(len(window.home.project_cards), 5)  # the newest; the rest on demand
+        self.assertEqual(len(window.home.project_cards), 4)  # the newest; the rest on demand
         window.home.all_button.click()
         self.assertTrue(pump(10, lambda: not window.home.loading))
         self.assertEqual(len(window.home.project_cards), 30)
         for card in window.home.project_cards:
-            pixmap = card.picture.pixmap()
-            self.assertLessEqual(pixmap.width() * pixmap.height(), 200 * 112)
+            pixmap, shown = card.picture.pixmap(), card.picture.size()
+            self.assertLessEqual(pixmap.width() * pixmap.height(), shown.width() * shown.height())
 
     def test_rename_and_delete_from_the_home_page(self):
         window = self.new_window([self.video])

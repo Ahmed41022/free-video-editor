@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QStackedWidget
@@ -42,6 +42,7 @@ class HomeMixin:
             page.discardRecoveryRequested.connect(self.discard_recovery)
             page.backToEditorRequested.connect(self.show_editor)
             page.showProjectsRequested.connect(self.set_show_projects)
+            page.picturesWanted.connect(self.make_project_pictures)
             self.stack.addWidget(page)
         return self.home
 
@@ -137,8 +138,13 @@ class HomeMixin:
 
     def start_job(self, key: str) -> None:
         """Ask for files, and go straight to what the person came for."""
+        self.add_for_job(key, self.choose_files)
+
+    def add_for_job(self, key: str, add: Callable[[], int]) -> None:
+        """Add files with `add`, and start the job `key` (if any) on them. It is forgotten when
+        nothing was added."""
         self._pending_job = key
-        if not self.choose_files():
+        if not add():
             self._pending_job = ""
 
     def _run_pending_job(self) -> None:

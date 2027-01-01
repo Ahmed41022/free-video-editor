@@ -12,8 +12,13 @@ os.environ.setdefault("VIDEO_EDITOR_NO_GPU_SEARCH", "1")
 os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia*=false")
 
 try:
-    from PySide6.QtCore import QEvent, QSettings, Qt
-    from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox, QPushButton
+    from PySide6.QtCore import QEvent, QMimeData, QPointF, QSettings, Qt, QUrl
+    from PySide6.QtGui import (
+        QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QImage, QImageReader,
+    )
+    from PySide6.QtWidgets import (
+        QApplication, QDialog, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton,
+    )
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -144,7 +149,183 @@ class QuickJobTests(HomeCase):
 
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+class DropOnAJobTests(HomeCase):
+    """Files can be dropped on the tile of a job, which starts it."""
+
+    def event(self, window, kind, where, paths):
+        """A drag or drop event at the middle of the widget `where`."""
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
+        self.data = data  # (an event doesn't keep it alive)
+        at = where.mapTo(window, where.rect().center())
+        place = QPointF(at) if kind is QDropEvent else at
+        return kind(
+            place, Qt.DropAction.CopyAction, data, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier)
+
+    def test_the_tile_under_the_files_stands_out_and_the_page_says_what_to_do(self):
+        window = self.new_window(load=False, home=True)
+        page = window.home
+        tile = page.job_buttons["captions"]
+        window.dragEnterEvent(self.event(window, QDragEnterEvent, page.drop.title, [self.video]))
+        self.assertTrue(page.drop.property("over"))
+        self.assertEqual(page.drop.title.plain, "Let go to add them")
+        self.assertIn("drop them on a job", page.jobs_note.plain)
+        window.dragMoveEvent(self.event(window, QDragMoveEvent, tile, [self.video]))
+        self.assertTrue(tile.property("over"))
+        self.assertFalse(page.drop.property("over"))
+        window.dragLeaveEvent(QDragLeaveEvent())
+        self.assertFalse(tile.property("over"))
+        self.assertEqual(page.drop.title.plain, "Drop your videos here")
+
+    def test_dropping_on_a_job_starts_it(self):
+        window = self.new_window(load=False, home=True)
+        tile = window.home.job_buttons["vertical"]
+        window.dropEvent(self.event(window, QDropEvent, tile, [self.video]))
+        self.assertTrue(pump(30, lambda: window.items and not window.items[0].loading))
+        pump(0.2)
+        self.assertEqual(window.current.settings.edit.aspect, (9, 16))
+
+    def test_dropping_beside_the_jobs_only_adds_the_files(self):
+        window = self.new_window(load=False, home=True)
+        window.dropEvent(self.event(window, QDropEvent, window.home.drop.title, [self.video]))
+        self.assertTrue(pump(30, lambda: window.items and not window.items[0].loading))
+        self.assertIsNone(window.current.settings.edit.aspect)
+        self.assertEqual(window._pending_job, "")
+
+    def test_a_job_is_forgotten_when_nothing_was_added(self):
+        window = self.new_window(load=False, home=True)
+        text = self.tmp / "notes.txt"
+        text.write_text("not a video", encoding="utf-8")
+        tile = window.home.job_buttons["vertical"]
+        window.dropEvent(self.event(window, QDropEvent, tile, [text]))
+        self.assertEqual(window._pending_job, "")
+        folder = self.tmp / "a folder"
+        folder.mkdir(exist_ok=True)
+        with mock.patch.object(window, "add_folders", return_value=0) as ask:
+            window.dropEvent(self.event(window, QDropEvent, tile, [folder]))
+            self.assertTrue(pump(5, lambda: ask.called))
+        self.assertEqual(window._pending_job, "")
+        self.assertTrue(window.at_home)
+
+
+@unittest.skipUnless(FFMPEG, "needs ffmpeg")
+class CardPictureTests(HomeCase):
+    """The pictures of the recent work are read from the videos themselves, once."""
+
+    def project(self, window, source):
+        from video_converter.projects import FileEntry
+
+        project = window.projects.create("Trip")
+        project.files = [FileEntry(str(source))]
+        window.projects.save(project)
+        return project
+
+    def size(self, window, project):
+        return QImageReader(str(window.projects.thumbnail_path(project.id))).size()
+
+    def test_a_small_picture_is_replaced_by_a_good_one_and_the_card_shows_it(self):
+        big = self.tmp / "big.mp4"
+        make_video(big, 1280, 720)
+        window = self.new_window(load=False)
+        project = self.project(window, big)
+        QImage(72, 40, QImage.Format.Format_RGB32).save(
+            str(window.projects.thumbnail_path(project.id)), "JPG")
+        window.show_home()
+        window.home.finish()
+        self.assertTrue(pump(20, lambda: self.size(window, project).width() == 640))
+        card = window.home.project_cards[0]
+        self.assertEqual(card.picture.path, window.projects.thumbnail_path(project.id))
+        self.assertEqual(card.picture.pixmap().size(), card.picture.size())
+        with mock.patch.object(window.loader, "submit") as submit:
+            window.refresh_home()  # it is good enough now: not read again
+        submit.assert_not_called()
+
+    def test_a_photo_gives_a_picture_and_a_missing_file_or_a_sound_none(self):
+        photo = self.tmp / "photo.png"
+        QImage(900, 600, QImage.Format.Format_RGB32).save(str(photo))
+        window = self.new_window(load=False)
+        projects = [self.project(window, photo)]
+        window.show_home()
+        self.assertTrue(pump(20, lambda: self.size(window, projects[0]).width() == 640))
+        for source in (self.song, self.tmp / "gone.mp4"):
+            self.assertFalse(
+                window._read_project_picture(window.ffmpeg, source, self.tmp / "none.jpg"))
+
+    def test_a_project_deleted_in_the_meantime_gets_no_picture(self):
+        window = self.new_window(load=False)
+        project = self.project(window, self.video)
+        made = self.tmp / "made.jpg"
+        QImage(640, 360, QImage.Format.Format_RGB32).save(str(made))
+        window.projects.delete(project.id)
+        window._on_project_picture(project.id, str(self.video), str(made))
+        self.assertFalse(window.projects.thumbnail_path(project.id).exists())
+        self.assertFalse(made.exists())
+
+
+@unittest.skipUnless(FFMPEG, "needs ffmpeg")
+class TitleBarTests(HomeCase):
+    """The bar Windows draws has the app's colors, not those of Windows."""
+
+    def test_it_has_the_color_of_what_is_below_it_in_both_themes(self):
+        from video_converter.ui import theme, title_bar
+
+        window = self.new_window(load=False)
+        for mode, colors in (("light", theme.LIGHT), ("dark", theme.DARK)):
+            window.set_theme_choice(mode)
+            red, green, blue = (int(colors["window"][n:n + 2], 16) for n in (1, 3, 5))
+            values = title_bar.values(window)
+            self.assertEqual(values[title_bar.CAPTION], blue << 16 | green << 8 | red)
+            self.assertEqual(values[title_bar.DARK], int(mode == "dark"))
+
+    def test_every_window_gets_it_when_it_is_shown_and_when_the_theme_changes(self):
+        from video_converter.ui import title_bar
+
+        window = self.new_window(load=False)
+        dialog, menu = QDialog(window), QMenu(window)
+        with mock.patch.object(title_bar, "match") as match:
+            dialog.show()
+            menu.popup(window.pos())
+            pump(0.1)
+            menu.close()
+            self.assertEqual([call.args[0] for call in match.call_args_list], [dialog])
+            match.reset_mock()
+            window.set_theme_choice("light")
+            self.assertEqual({call.args[0] for call in match.call_args_list}, {window, dialog})
+            window.set_theme_choice("dark")
+        dialog.close()
+
+
+@unittest.skipUnless(FFMPEG, "needs ffmpeg")
 class HomePageTests(HomeCase):
+
+    def test_without_recent_work_the_place_to_drop_files_takes_its_room(self):
+        window = self.new_window(load=False, home=True)
+        page = window.home
+        window.resize(1700, 950)
+        pump(0.1)
+        empty = page.drop.height()
+        self.assertFalse(page._above_recent.isVisible() and page.project_grid.cards)
+        window.projects.create("Trip")
+        page = window.home
+        window.refresh_home()
+        page.finish()
+        pump(0.1)
+        self.assertLess(page.drop.height(), empty)
+        window.set_show_projects(False)
+        pump(0.1)
+        self.assertEqual(page.drop.height(), empty)
+
+    def test_only_one_button_stands_out(self):
+        from video_converter.projects import FileEntry, ProjectData
+
+        window = self.new_window(load=False, home=True)
+        self.assertEqual(window.home.files_button.objectName(), "primary")
+        window.projects.write_recovery("crashed", ProjectData("", "", files=[FileEntry("a.mp4")]))
+        window.refresh_home()
+        self.assertEqual(window.home.files_button.objectName(), "")
+        window.home.set_recoveries([])
+        self.assertEqual(window.home.files_button.objectName(), "primary")
 
     def test_the_home_page_hides_what_needs_a_file(self):
         window = self.new_window(home=True)
@@ -239,20 +420,31 @@ class HomePageTests(HomeCase):
         window.show_home()
         self.assertNotIn("clip", window.windowTitle())
 
-    def test_the_rows_of_cards_follow_the_width_and_never_hold_the_page_wider(self):
+    def test_everything_follows_the_width_and_never_holds_the_page_wider(self):
         window = self.new_window(load=False)
         for n in range(5):
             window.projects.create(f"Work {n}")
-        window.resize(1600, 800)
         window.show_home()
         window.home.finish()
-        pump(0.2)
-        wide = window.home.project_grid._columns
-        window.resize(950, 800)
-        self.assertTrue(pump(5, lambda: window.home.project_grid._columns < wide))
-        self.assertEqual(window.home.horizontalScrollBar().maximum(), 0)
-        self.assertLessEqual(window.home.widget().width(), window.home.viewport().width())
-        self.assertLess(window.home.widget().minimumSizeHint().width(), 700)
+        page = window.home
+        for width, height, in_row in ((2560, 1400, 6), (1600, 900, 6), (1300, 820, 6),
+                                      (960, 600, 3), (1700, 950, 6)):
+            with self.subTest(width=width):
+                window.resize(width, height)
+                pump(0.1)
+                self.assertEqual(page.horizontalScrollBar().maximum(), 0)
+                self.assertEqual(page.verticalScrollBar().maximum(), 0)
+                self.assertLessEqual(page.widget().width(), page.viewport().width())
+                self.assertEqual(page.jobs.columns, in_row)
+                # the last of a row ends where the page does
+                edges = [
+                    w.mapTo(page,
+                            w.rect().topRight()).x()
+                    for w in (
+                        page.drop, list(page.job_buttons.values())[-1], page.project_cards[-1])
+                ]
+                self.assertEqual(len(set(edges)), 1, edges)
+                self.assertLessEqual(page.drop.width(), 1560)
 
     def test_the_home_page_is_made_only_when_it_is_first_shown(self):
         window = self.new_window(load=False)
@@ -553,8 +745,8 @@ class HomeLanguageTests(HomeCase):
         self.assertEqual(left, [])
         window.home.resize(1000, 700)
         pump(0.2)
-        first = window.home.job_buttons["phone"]
-        second = window.home.job_buttons["vertical"]
+        first = window.home.job_buttons["cut"]
+        second = window.home.job_buttons["smaller"]
         # the first is at the right, and the next one is to its left
         self.assertGreater(
             first.mapTo(window.home,

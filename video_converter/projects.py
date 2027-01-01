@@ -119,6 +119,10 @@ class ProjectData:
     thumbnail_of: str = ""  # the file the thumbnail picture came from
     one_video: bool = False  # the files are one video, in this order
 
+    def picture_source(self) -> str:
+        """The file the project's picture is of, or should be of ("" if it has no files)."""
+        return self.thumbnail_of or (self.files[0].path if self.files else "")
+
     def to_json(self) -> dict[str, Any]:
         return {
             "format":
@@ -185,6 +189,7 @@ class ProjectInfo:
     saved: Optional[datetime]
     file_count: int
     thumbnail: Optional[Path]
+    source: str = ""  # the file its picture is of
 
 
 @dataclass
@@ -242,7 +247,7 @@ class ProjectStore:
             found.append(
                 ProjectInfo(
                     data.id, data.name, parse_time(data.saved), len(data.files),
-                    thumbnail if thumbnail.is_file() else None))
+                    thumbnail if thumbnail.is_file() else None, data.picture_source()))
         epoch = datetime.fromtimestamp(0, timezone.utc)
         found.sort(key=lambda info: info.saved or epoch, reverse=True)
         return found
