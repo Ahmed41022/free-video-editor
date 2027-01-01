@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QContextMenuEvent, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen, QPixmap,
+    QBrush, QColor, QContextMenuEvent, QKeyEvent, QMouseEvent, QPainter, QPen, QPixmap, QTransform,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QScrollBar, QSizePolicy, QWidget
@@ -593,10 +593,7 @@ class Timeline(QWidget):
         top, bottom = float(RULER_H), RULER_H + thumbs_h + wave_h
         self._paint_ruler(p)
         gaps = removed_parts(self.keep, self.duration)
-        for a, b in self._pieces(gaps):
-            x1, x2 = self._x(a), self._x(b)
-            if x2 >= 0 and x1 <= self.width():
-                self._paint_piece(p, c, a, b, QRectF(x1, top, max(x2 - x1, 1.0), bottom - top))
+        self._paint_pieces(p, c, self._pieces(gaps), top, bottom)
         for a, b in gaps:
             self._paint_gap(p, c, a, b, top, bottom)
         self._paint_lanes(p, c, bottom + 3)
@@ -615,12 +612,13 @@ class Timeline(QWidget):
 
     def _pieces(self, gaps: list[Range]) -> list[Range]:
         """What is left between the cuts, divided at the splits."""
-        edges = sorted(
-            {0.0, self.duration, *(t for gap in gaps for t in gap), *split_points(self.keep)})
-        return [
-            (a, b) for a, b in zip(edges, edges[1:])
-            if not any(x <= a + _EPS and b <= y + _EPS for x, y in gaps)
-        ]
+        splits, pieces, at = split_points(self.keep), [], 0.0
+        for a, b in [*gaps, (self.duration, self.duration)]:
+            edges = [at, *(t
+                           for t in splits if at + _EPS < t < a - _EPS), a] if splits else [at, a]
+            pieces += [(x, y) for x, y in zip(edges, edges[1:]) if y - x > _EPS]
+            at = b
+        return pieces
 
     def _paint_ruler(self, p: QPainter) -> None:
         step = tick_step(self.visible_span, self.track_width)
@@ -637,18 +635,52 @@ class Timeline(QWidget):
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             t += step
 
-    def _paint_piece(
-            self, p: QPainter, c: dict[str, str], a: float, b: float, area: QRectF) -> None:
-        """One piece of the video: its pictures, and its sound below them."""
-        inner = area.adjusted(1, 0, -1, 0) if area.width() > 6 else area
-        radius = min(8.0, inner.width() / 2)
-        shape = QPainterPath()
-        shape.addRoundedRect(inner, radius, radius)
-        p.save()
-        p.setClipPath(shape)
-        p.fillRect(inner, QColor(c["raised"]))
-        thumbs_h = self._heights()[0]
-        left, right = max(inner.left(), 0.0), min(inner.right(), float(self.width()))
+    def _paint_pieces(
+            self, p: QPainter, c: dict[str, str], pieces: list[Range], top: float,
+            bottom: float) -> None:
+        """The pieces of the video, with their pictures and the sound below them. All of it is
+        drawn once, and each piece shows its part of that: a talk without its pauses has hundreds
+        of pieces."""
+        ratio = self.devicePixelRatioF()
+        strip = QPixmap(round(self.width() * ratio), round((bottom - top) * ratio))
+        strip.setDevicePixelRatio(ratio)
+        strip.fill(QColor(c["raised"]))
+        places = []
+        for a, b in pieces:
+            x1, x2 = self._x(a), self._x(b)
+            if x2 < 0 or x1 > self.width():
+                continue
+            last = places[-1] if places else None
+            if last is not None and x1 - last.right() < NARROW_GAP and min(last.width(),
+                                                                           x2 - x1) < 8:
+                last.setRight(
+                    x2)  # too narrow to be shapes of their own: the notches show the cuts
+            else:
+                places.append(QRectF(x1, top, max(x2 - x1, 1.0), bottom - top))
+        if not places:
+            return
+        painter = QPainter(strip)
+        painter.setFont(self.font())
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self._paint_strip(painter, c, max(places, key=QRectF.width))
+        painter.end()
+        strip.setDevicePixelRatio(1.0)
+        brush = QBrush(strip)
+        brush.setTransform(QTransform.fromTranslate(0, top).scale(1 / ratio, 1 / ratio))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(brush)
+        for place in places:
+            if place.width() < 8:
+                p.fillRect(place, brush)
+            else:
+                radius = min(8.0, place.width() / 2 - 1)
+                p.drawRoundedRect(place.adjusted(1, 0, -1, 0), radius, radius)
+
+    def _paint_strip(self, p: QPainter, c: dict[str, str], widest: QRectF) -> None:
+        """The pictures and the sound of everything that is seen, as if nothing was cut out."""
+        thumbs_h, wave_h = self._heights()
+        left, right = max(self._x(0.0), 0.0), min(self._x(self.duration), float(self.width()))
         if self.thumbnails:
             first = self.thumbnails[0]
             slot = max(thumbs_h * first.width() / max(first.height(), 1), 24.0)
@@ -664,39 +696,46 @@ class Timeline(QWidget):
                 scaled = self._scaled_thumbnail(pix, int(slot) + 1, int(thumbs_h) + 1)
                 crop = (scaled.width() - slot) / 2
                 p.drawPixmap(
-                    QRectF(x, inner.top(), slot, thumbs_h), scaled,
-                    QRectF(max(crop, 0), 0, slot, thumbs_h))
+                    QRectF(x, 0, slot, thumbs_h), scaled, QRectF(max(crop, 0), 0, slot, thumbs_h))
                 n += 1
-        wave = QRectF(left, inner.top() + thumbs_h, right - left, inner.height() - thumbs_h)
         if self.waveform:
-            mid, half = wave.center().y(), wave.height() / 2 - 2
+            mid, half = thumbs_h + wave_h / 2, wave_h / 2 - 2
             p.setPen(QPen(QColor(c["accent"]), 1.4))
             count = len(self.waveform)
-            for col in range(int(wave.width()) + 1):
-                x = wave.left() + col + 0.5
+            lines = []
+            for col in range(int(right - left) + 1):
+                x = left + col + 0.5
                 level = self.waveform[min(int(self._t(x) / self.duration * count), count - 1)]
                 h = max(level * half, 0.5)
-                p.drawLine(QPointF(x, mid - h), QPointF(x, mid + h))
-        elif wave.width() > 60:
+                lines.append(QLineF(x, mid - h, x, mid + h))
+            p.drawLines(lines)
+        elif widest.width() > 60:
             p.setPen(QColor(c["muted"]))
-            p.drawText(wave, Qt.AlignmentFlag.AlignCenter, self.wave_message())
-        for x, y, rate in self.speeds:
-            x1, x2 = self._x(max(x, a)), self._x(min(y, b))
-            if x2 - x1 < 2:
-                continue
-            shade = QColor(c["accent"])
-            shade.setAlpha(60)
-            p.fillRect(QRectF(x1, inner.top(), x2 - x1, inner.height()), shade)
-            label = f"{rate:g}×"
-            width = p.fontMetrics().horizontalAdvance(label) + 12
-            if x2 - x1 > width:
-                badge = QRectF(x1 + 4, inner.top() + 4, width, 18)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(c["accent"]))
-                p.drawRoundedRect(badge, 6, 6)
-                p.setPen(QColor(c["accent_text"]))
-                p.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
-        p.restore()
+            p.drawText(
+                QRectF(widest.left(), thumbs_h, widest.width(), wave_h),
+                Qt.AlignmentFlag.AlignCenter, self.wave_message())
+        for a, b, rate in self.speeds:
+            self._paint_speed(p, c, a, b, rate, thumbs_h + wave_h)
+
+    def _paint_speed(
+            self, p: QPainter, c: dict[str, str], a: float, b: float, rate: float,
+            height: float) -> None:
+        """A part with a speed of its own says so."""
+        x1, x2 = self._x(a), self._x(b)
+        if x2 - x1 < 2:
+            return
+        shade = QColor(c["accent"])
+        shade.setAlpha(60)
+        p.fillRect(QRectF(x1, 0, x2 - x1, height), shade)
+        label = f"{rate:g}×"
+        width = p.fontMetrics().horizontalAdvance(label) + 12
+        if x2 - x1 > width:
+            badge = QRectF(max(x1, 0.0) + 4, 4, width, 18)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c["accent"]))
+            p.drawRoundedRect(badge, 6, 6)
+            p.setPen(QColor(c["accent_text"]))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
 
     def _paint_gap(
             self, p: QPainter, c: dict[str, str], a: float, b: float, top: float,
