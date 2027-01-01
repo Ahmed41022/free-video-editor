@@ -9,11 +9,13 @@ from typing import Optional
 from ..captions import overlay_graph
 from ..core import MediaInfo
 from ..sound import voice_filters
+from ..voiceover import OwnSound
 from ..timing import (
     Segment, clamp_speed, fade_filters, frame_margin, output_duration, relative, select_filters,
 )
 from .edit import ADJUSTMENTS, LOOKS, STABILIZE, VideoEdit
 from .geometry import Geometry, _even, plan_geometry
+from .hide import hide_filters
 from .rates import _rate_text, native_rate
 
 
@@ -117,8 +119,8 @@ def clip_graph(
         index: int, edit: VideoEdit, info: MediaInfo, segments: list[Segment], *,
         video: bool = True, audio: bool = True, frame: Optional[tuple[int, int]] = None,
         fps: Optional[float | Fraction] = None, v_out: str = "[v]", a_out: str = "[a]",
-        transforms: Optional[str] = None, picture: bool = True,
-        upright: bool = False) -> ClipGraph:
+        transforms: Optional[str] = None, picture: bool = True, upright: bool = False,
+        own: Optional[OwnSound] = None) -> ClipGraph:
     """Filters that take input `index` through cuts, stabilization, speed, reframing, picture
     adjustments, reverse and fades; the sound goes through its cuts, speed, reverse, fades, noise
     reduction and volume. With `picture` off (the loudness pass) only the sound is built, though a
@@ -132,7 +134,7 @@ def clip_graph(
     final time. `transforms` names the file from the stabilizer's detect pass, relative to ffmpeg's
     working folder. With `upright` the input's rotation metadata is turned into a rotation of the
     picture here, in the graph (the input is opened with `rotation_args`, which leaves it to the
-    graph)."""
+    graph). `own` says where the sound comes from when it isn't simply the input's first track."""
     tag = str(index)
     rel = relative(segments)
     speed = clamp_speed(edit.speed)
@@ -146,6 +148,10 @@ def clip_graph(
             # here.
             filters.append(f"{source}{','.join(ROTATE_FILTERS[info.display_rotation])}[up{tag}]")
             source = f"[up{tag}]"
+        if edit.hides:
+            hidden = hide_filters(source, f"[hidden{tag}]", edit.hides, info, segments[0][0], tag)
+            filters += hidden
+            source = f"[hidden{tag}]" if hidden else source
         filters += select_filters(
             source, timed, rel, audio=False, tag=tag, margin=frame_margin(info.fps),
             fps=part_rate(info.fps))
@@ -181,10 +187,11 @@ def clip_graph(
         filters += overlays
     has_audio = audio and info.has_audio and not (video and edit.mute)
     if has_audio:
+        filters += own.filters if own else []
         filters.append(
             voice_filters(
-                f"[{index}:a:0]", a_out, segments, edit.sound, speed, edit.reverse,
-                edit.audio_fade_in, edit.audio_fade_out, tag=tag, always=True))
+                own.label if own else f"[{index}:a:0]", a_out, segments, edit.sound, speed,
+                edit.reverse, edit.audio_fade_in, edit.audio_fade_out, tag=tag, always=True))
     return ClipGraph(filters, duration, has_audio)
 
 

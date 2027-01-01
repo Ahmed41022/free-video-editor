@@ -14,6 +14,7 @@ from ..timing import fade_filters, output_duration, source_to_output
 from .edit import VideoEdit
 from .filters import build_filter_graph, orientation_filters, picture_filters
 from .geometry import plan_geometry
+from .hide import hide_filters
 from .memory import DEFAULT_FPS
 
 
@@ -79,7 +80,13 @@ def render_frame(
     the same filters, so they match the export. A frame that is cut out of the export gets only the
     logo. Stabilization is left out: it needs the whole clip."""
     geometry = plan_geometry(info.width, info.height, edit)
-    graph = build_filter_graph(geometry, edit, out="[framed]")
+    hidden = hide_filters("[0:v]", "[hidden]", edit.hides, info, at=at)
+    graph = ";".join(
+        [
+            *hidden,
+            build_filter_graph(
+                geometry, edit, src="[hidden]" if hidden else "[0:v]", out="[framed]")
+        ])
     segments = edit.segments(info.duration)
     when = source_to_output(at, segments, edit.speed, edit.reverse)
     chain = picture_filters(edit)

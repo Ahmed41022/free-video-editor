@@ -42,6 +42,7 @@ class MediaInfo:
         int] = None  # index of the cover picture of a music file (an "attached pic"), if any
     codec: str = ""  # how the picture is stored: "h264", "hevc"...
     pixels: str = ""  # the kind of pixels, as ffmpeg calls it: "yuv420p", "yuv420p10le"...
+    sound_tracks: int = 0  # how many sound tracks it has
     full_range: bool = False  # its colors go from 0 to 255 (the usual is 16 to 235)
 
     @property
@@ -77,6 +78,7 @@ def parse_media_info(text: str) -> MediaInfo:
         duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
     info = MediaInfo(duration, has_audio=bool(re.search(r"Stream #\d+:\d+.*?: Audio:", text)))
+    info.sound_tracks = len(re.findall(r"Stream #\d+:\d+[^\n]*?: Audio:", text))
     rate = _BITRATE_RE.search(text)
     if rate:
         info.bitrate = int(rate.group(1))

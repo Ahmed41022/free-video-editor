@@ -11,13 +11,18 @@ from video_converter.project import (
     apply_preset, apply_to, describe, describe_join, output_file_for,
 )
 from video_converter.timing import FADE_MAX, SPEED_MAX, SPEED_MIN
+from video_converter.sound import VoiceClip
 from video_converter.video import VideoEdit
+from video_converter.video.hide import HideArea
 
 
 def custom_settings() -> ClipSettings:
     """Settings where every field differs from its default."""
     return ClipSettings(
         output=OUTPUT_AUDIO, edit=VideoEdit(
+            speeds=[(1.0, 2.0, 0.5)], hides=[HideArea(0.1, 0.2, 0.3, 0.3, "black", 1.0, 2.0)],
+            voices=[VoiceClip("/voice/take.wav", 2.0,
+                              -3.0)], voice_duck=False, sound_tracks=[1, 2], sound_shift=0.25,
             aspect=(4, 5), fit="bars", pos_x=0.25, pos_y=0.75, zoom=1.75, rotate=270, flip=True,
             resolution=720, crf=18, use_gpu=False, mute=True, start=1.5, end=9.25, keep=[
                 (1.0, 3.0), (5.0, 8.0)
@@ -309,7 +314,11 @@ class ApplyToTests(unittest.TestCase):
         )
 
     def test_framing_fields_are_exactly_the_per_file_ones(self):
-        self.assertEqual(set(FRAMING_FIELDS), {"pos_x", "pos_y", "zoom", "start", "end", "keep"})
+        self.assertEqual(
+            set(FRAMING_FIELDS), {
+                "pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds", "hides", "voices",
+                "sound_shift"
+            })
         names = {f.name for f in fields(VideoEdit)}
         self.assertTrue(set(FRAMING_FIELDS) <= names)
 

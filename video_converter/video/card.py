@@ -58,7 +58,7 @@ def _card_can(edit: VideoEdit, info: MediaInfo) -> bool:
         return False
     if picture_filters(edit) or STABILIZE.get(edit.stabilize):
         return False
-    if edit.speeds or edit.texts or edit.logo.file or edit.subtitles.file:
+    if edit.speeds or edit.hides or edit.texts or edit.logo.file or edit.subtitles.file:
         return False
     geometry = plan_geometry(info.width, info.height, edit)
     if geometry.crop is None:  # bars or a blurred background

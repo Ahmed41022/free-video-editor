@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..i18n import N_, tr
-from ..sound import Loudness, Sound, master_filters, music_args, parse_loudness, voice_filters
+from ..sound import Loudness, Sound, parse_loudness, voice_filters
 from ..timing import (
     PartSpeed, Range, Segment, kept_segments, normalize_speeds, output_duration, with_speeds,
 )
+from ..voiceover import mix, needs_mix, own_sound
 from .checks import check_music, check_trim, music_length_error, no_segments_error
 from .commands import trim_args
 from .errors import ConversionError
@@ -76,36 +77,40 @@ def measure_loudness(
 def mp3_command(
         ffmpeg: str, job: ConversionJob, segments: list[Segment], voice: bool,
         total: Optional[float], loudness: Optional[Loudness] = None, measure: bool = False,
-        cover: Optional[int] = None) -> list[str]:
+        cover: Optional[int] = None, tracks: int = 1) -> list[str]:
     """The ffmpeg command that makes `job`'s MP3. `voice` is whether the source's own sound is used
     (False when the file has none and only the music is). With `measure` it is the loudness pass
     instead: the same sound, thrown away after loudnorm has measured it. `cover` is the index of
     the source's cover picture, which the MP3 keeps."""
     sound = job.sound
-    music = sound.music and Path(sound.music).resolve()
+    music = str(Path(sound.music).resolve()) if sound.music else None
+    extra: list[str] = []
     filters: list[str] = []
     label = None
     if voice:
+        own = own_sound(job.source, segments, sound.tracks, sound.shift, 0, 1, available=tracks)
+        extra = own.args
+        filters += own.filters
         graph = voice_filters(
-            "[0:a:0]", "[voice]", segments, sound, job.speed, job.reverse, job.fade_in,
+            own.label, "[voice]", segments, sound, job.speed, job.reverse, job.fade_in,
             job.fade_out)
         if graph:
             filters.append(graph)
-        label = "[voice]" if graph else "[0:a:0]"
+        label = "[voice]" if graph else own.label
     final = None
-    if music or (sound.normalize and (measure or loudness)):
-        filters += master_filters(
-            sound, label, 1 if music else None, total, "[a]", loudness, measure)
+    if needs_mix(sound, music, loudness, measure):
+        more, steps = mix(sound, label, music, total, 2 if extra else 1, loudness, measure)
+        extra = [*extra, *more]
+        filters += steps
         final = "[a]"
     elif filters:
         final = label
     cmd = [
         ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "info" if measure else "error", "-y",
         *trim_args(segments[0][0], segments[-1][1]), "-i",
-        str(job.source), *(music_args(str(music)) if music else []),
-        *(["-filter_complex", ";".join(filters)] if filters else [])
+        str(job.source), *extra, *(["-filter_complex", ";".join(filters)] if filters else [])
     ]
-    cmd += ["-map", final or "0:a:0"]
+    cmd += ["-map", final or (label or "0:a:0").strip("[]")]
     if measure or cover is None:
         cmd.append("-vn")
     if measure:
@@ -143,23 +148,28 @@ def convert(
     sound = job.sound
     check_music(ffmpeg, sound)
     total = output_duration(segments, job.speed)
-    if sound.music and total is None:
+    if (sound.music or sound.voices) and total is None:
         raise music_length_error()
     # without sound of its own, the music is all there is
-    voice = info.has_audio or not sound.music
-    inputs = [job.source, *([Path(sound.music)] if sound.music else [])]
+    voice = info.has_audio or not (sound.music or sound.voices)
+    inputs = [
+        job.source, *([Path(sound.music)] if sound.music else []),
+        *(Path(clip.file) for clip in sound.voices)
+    ]
     with staged_output(job.output, inputs, job.overwrite) as staged:
         measured = None
         share = 0.0
-        if sound.normalize and (info.has_audio or sound.music):
+        if sound.normalize and (info.has_audio or sound.music or sound.voices):
             share = LOUDNESS_SHARE_AUDIO
             with work_folder("fve-loudness-") as folder:
                 measured = measure_loudness(
-                    mp3_command(ffmpeg, job, segments, voice, total, measure=True),
+                    mp3_command(
+                        ffmpeg, job, segments, voice, total, measure=True,
+                        tracks=info.sound_tracks),
                     Path(folder) / "loudness", total, scaled(on_progress, 0.0, share),
                     cancel_event, Path(folder))
         cmd = mp3_command(
             ffmpeg, replace(job, output=staged.part), segments, voice, total, measured,
-            cover=info.cover_stream if info.has_audio else None)
+            cover=info.cover_stream if info.has_audio else None, tracks=info.sound_tracks)
         run_ffmpeg(cmd, staged.part, total, scaled(on_progress, share, 1 - share), cancel_event)
     return staged.final

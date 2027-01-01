@@ -14,8 +14,9 @@ from ..gpu import encoder_args, encoder_codec
 from ..output import (
     DEFAULT_VIDEO_FORMAT, MIN_STEREO_KBPS, OUTPUT_FORMATS, SizeFit, gif_rate, gif_scale,
 )
-from ..sound import Loudness, master_filters, music_args
+from ..sound import Loudness
 from ..timing import Segment, clamp_speed, frame_margin, relative, select_filters
+from ..voiceover import mix, needs_mix, own_sound
 from .card import OnCard, card_filters, card_input_args
 from .edit import STABILIZE, VideoEdit
 from .filters import clip_graph, part_rate, rotation_args
@@ -213,28 +214,34 @@ def video_command(
     rate = edit_rate(edit, info)
     music = None if first_pass else music_path(edit)
     card = isinstance(encoder, OnCard)
-    has_voice = info.has_audio and not edit.mute
-    # The sound goes on to the final mix when there is music or a loudness to apply to it.
-    mastered = (has_voice
-                or bool(music)) and (bool(music) or (edit.normalize and loudness is not None))
+    has_own = info.has_audio and not edit.mute and not first_pass
+    voices = [] if first_pass else edit.voices
+    sounds = has_own or bool(music) or bool(voices)
+    mixed = sounds and needs_mix(edit.sound, music, loudness)
+    own = own_sound(
+        job.source, segments, edit.sound_tracks, edit.sound_shift, 0, 1,
+        available=info.sound_tracks) if has_own else None
     graph = clip_graph(
         0, edit, info, segments, audio=not first_pass, fps=rate, transforms=transforms,
-        a_out="[voice]" if mastered else "[a]", picture=not card)
+        a_out="[voice]" if mixed else "[a]", picture=not card, own=own)
     filters = [*(card_filters(edit, info, segments, rate) if card else []), *graph.filters]
-    if music and graph.duration is None:
+    extra = own.args if own else []
+    if (music or voices) and graph.duration is None:
         raise music_length_error()
-    if mastered and not first_pass:
-        filters += master_filters(
-            edit.sound, "[voice]" if graph.has_audio else None, 1 if music else None,
-            graph.duration, "[a]", loudness)
+    if mixed:
+        more, steps = mix(
+            edit.sound, "[voice]" if graph.has_audio else None, music, graph.duration,
+            2 if extra else 1, loudness)
+        extra = [*extra, *more]
+        filters += steps
     cmd = [
         ffmpeg, *_HEAD,
         *(["-filter_complex_threads", str(FILTER_THREADS)] if big_picture(info) else []),
         *input_args(
             segments, job.source, info, card=card_input_args(edit, info) if card else None),
-        *(music_args(music) if music else []), "-filter_complex", ";".join(filters), "-map", "[v]"
+        *extra, "-filter_complex", ";".join(filters), "-map", "[v]"
     ]
-    if graph.has_audio or music:
+    if sounds:
         cmd += ["-map", "[a]", *audio_codec_args(edit, bool(rate), fit.audio_kbps if fit else 0)]
     else:
         cmd += ["-an"]
@@ -299,16 +306,20 @@ def measure_command(ffmpeg: str, job: VideoJob, info: MediaInfo) -> list[str]:
     if not segments:
         raise no_segments_error()
     music = music_path(edit)
-    graph = clip_graph(0, edit, info, segments, picture=False, a_out="[voice]")
-    if music and graph.duration is None:
+    has_own = info.has_audio and not edit.mute
+    own = own_sound(
+        job.source, segments, edit.sound_tracks, edit.sound_shift, 0, 1,
+        available=info.sound_tracks) if has_own else None
+    graph = clip_graph(0, edit, info, segments, picture=False, a_out="[voice]", own=own)
+    extra = own.args if own else []
+    if (music or edit.voices) and graph.duration is None:
         raise music_length_error()
-    filters = graph.filters + master_filters(
-        edit.sound, "[voice]" if graph.has_audio else None, 1 if music else None, graph.duration,
-        "[a]", measure=True)
+    more, steps = mix(
+        edit.sound, "[voice]" if graph.has_audio else None, music, graph.duration,
+        2 if extra else 1, measure=True)
     return [
-        ffmpeg, *_HEAD_INFO, *input_args(segments, job.source),
-        *(music_args(music) if music else []), "-filter_complex", ";".join(filters), "-map", "[a]",
-        "-f", "null", *_TAIL, "-"
+        ffmpeg, *_HEAD_INFO, *input_args(segments, job.source), *extra, *more, "-filter_complex",
+        ";".join([*graph.filters, *steps]), "-map", "[a]", "-f", "null", *_TAIL, "-"
     ]
 
 

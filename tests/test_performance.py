@@ -42,6 +42,11 @@ TIMEOUT = 30
 def setUpModule():
     global app
     app = QApplication.instance() or QApplication([]) if QApplication is not None else None
+    # The copies made here are the processor's, also on a PC whose graphics card could make them
+    # (those are in test_card_previews.py).
+    patcher = mock.patch.object(proxy, "known_encoder", return_value=None)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 def pump(seconds, until=lambda: False):

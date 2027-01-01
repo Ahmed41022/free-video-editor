@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from .timing import Segment, audio_filters, fade_filters
@@ -58,6 +58,17 @@ STEREO_48K = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo
 
 
 @dataclass
+class VoiceClip:
+    """A recording that is heard over the finished video."""
+    file: str
+    at: float = 0.0  # seconds on the exported video
+    volume: float = 0.0  # dB
+
+    def __post_init__(self) -> None:
+        self.file = str(self.file)
+
+
+@dataclass
 class Sound:
     """The sound settings of one file (a view of the fields of a `VideoEdit`)."""
     volume: float = 0.0  # dB
@@ -66,6 +77,10 @@ class Sound:
     music: str = ""  # path of the background music; "" = none
     music_volume: float = DEFAULT_MUSIC_VOLUME  # dB, next to the video's own sound
     duck: bool = False  # lower the music while the video's sound is playing
+    voices: list[VoiceClip] = field(default_factory=list)  # recordings over the finished video
+    voice_duck: bool = True  # lower the video's sound while a recording is heard
+    tracks: list[int] = field(default_factory=list)  # the file's sound tracks; [] = the first
+    shift: float = 0.0  # hear the sound this many seconds later (or earlier, below 0)
 
 
 def _clamp(value: float, low: float, high: float) -> float:

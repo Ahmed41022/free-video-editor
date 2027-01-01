@@ -15,7 +15,8 @@ from ..core import (
 from ..gpu import encoder_codec
 from ..i18n import tr
 from ..output import SizeFit
-from ..sound import STEREO_48K, Loudness, master_filters, music_args
+from ..sound import STEREO_48K, Loudness
+from ..voiceover import mix, needs_mix, own_sound
 from .commands import (
     _HEAD, _HEAD_INFO, _TAIL, audio_codec_args, big_picture, input_args, music_path,
     video_codec_args,
@@ -90,16 +91,19 @@ def join_command(
     any_audio, music = _join_sound(job)
     if first_pass:
         any_audio, music = False, None
-    if not video and not any_audio and not music:
+    if not video and not any_audio and not music and not first.edit.sound.voices:
         raise ConversionError(tr("None of these files have sound."))
     sound = first.edit.sound
     # The sound goes through the final mix when there is music, or a loudness to apply or to
     # measure.
-    mastered = (any_audio or bool(music)) and (
-        bool(music) or (sound.normalize and (loudness is not None or measure)))
+    spoken = [] if first_pass else sound.voices
+    mastered = (any_audio or bool(music) or bool(spoken)) and needs_mix(
+        sound, music, loudness, measure)
     voice = "[voice]" if mastered else "[a]"
 
     inputs, filters, labels, total = [], [], [], 0.0
+    extra: list[str] = []  # the inputs after the clips
+    extras = 0
     for i, part in enumerate(parts):
         segments = part.edit.segments(part.info.duration, part.info.fps if picture else None)
         if not segments:
@@ -107,10 +111,17 @@ def join_command(
                 tr(
                     "Nothing is left of {name}: the trim and cuts remove all of it.",
                     name=part.source.name))
+        own = None
+        if any_audio and part.info.has_audio and not (video and part.edit.mute):
+            own = own_sound(
+                part.source, segments, part.edit.sound_tracks, part.edit.sound_shift, i,
+                len(parts) + extras, tag=str(i), available=part.info.sound_tracks)
+            extra += own.args
+            extras += bool(own.args)
         graph = clip_graph(
             i, part.edit, part.info, segments, video=video, audio=any_audio, frame=frame, fps=fps,
             v_out=f"[v{i}]", a_out=f"[sound{i}]", transforms=(transforms or {}).get(i),
-            picture=picture, upright=picture)
+            picture=picture, upright=picture, own=own)
         if graph.duration is None:
             raise ConversionError(tr("Couldn't read the length of {name}.", name=part.source.name))
         inputs += input_args(
@@ -132,18 +143,20 @@ def join_command(
         filters.append(
             f"{''.join(labels)}concat=n={len(parts)}:v={int(picture)}:a={int(any_audio)}{outputs}")
     if mastered:
-        filters += master_filters(
-            sound, voice if any_audio else None,
-            len(parts) if music else None, total, "[a]", loudness, measure)
+        more, steps = mix(
+            sound, voice if any_audio else None, music, total,
+            len(parts) + extras, loudness, measure)
+        extra += more
+        filters += steps
 
     cmd = [
-        ffmpeg, *(_HEAD_INFO if measure else _HEAD), *inputs,
-        *(music_args(music) if music else []), "-filter_complex", ";".join(filters)
+        ffmpeg, *(_HEAD_INFO if measure else _HEAD), *inputs, *extra, "-filter_complex",
+        ";".join(filters)
     ]
     if measure:
         return [*cmd, "-map", "[a]", "-f", "null", *_TAIL, "-"], total
     if video:
-        sounds = any_audio or bool(music)
+        sounds = any_audio or bool(music) or bool(spoken)
         cmd += [
             "-map", "[v]", *(
                 [
@@ -191,15 +204,16 @@ def join_clips(
         rates = [source_rate(p.info, p.edit.speed) for p in job.parts if p.info.fps]
         steady = steady_rate(first.frame_rate, max(rates, default=None))
         lowered, fit = plan_fit(
-            first, head.info, duration, any_audio or bool(music),
+            first, head.info, duration, any_audio or bool(music or first.voices),
             float(steady) if steady else head.info.fps)
         if fit and fit.short:
             head.edit = lowered
             first = lowered
         if fit and fit.note and on_note:
             on_note(fit.note)
-    measure = join_command(ffmpeg, job,
-                           measure=True)[0] if first.normalize and (any_audio or music) else None
+    measure = join_command(
+        ffmpeg, job,
+        measure=True)[0] if first.normalize and (any_audio or music or first.voices) else None
     clips = [] if job.audio_only else [
         (p.source, p.edit, p.edit.segments(p.info.duration, p.info.fps), p.info.fps)
         for p in job.parts
@@ -207,8 +221,8 @@ def join_clips(
     encoder = None if job.audio_only or (
         encoder and encoder_codec(encoder) != first.output_format.codec) else encoder
     with staged_output(job.output,
-                       [*(p.source for p in job.parts), *([Path(music)] if music else [])],
-                       job.overwrite) as staged:
+                       [*(p.source for p in job.parts), *([Path(music)] if music else []),
+                        *(Path(clip.file) for clip in first.voices)], job.overwrite) as staged:
         export = replace(job, output=staged.part)
         _run_export(
             ffmpeg, clips, lambda transforms, enc, loudness: join_command(

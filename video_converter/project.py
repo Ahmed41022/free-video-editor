@@ -21,6 +21,9 @@ from .video import (
     VideoEdit, output_tag,
 )
 
+from .video.hide import load_hides
+from .voiceover import MAX_TRACKS, SHIFT_RANGE, load_voices
+
 OUTPUT_VIDEO = "video"
 OUTPUT_AUDIO = "audio"
 
@@ -96,6 +99,14 @@ class ClipSettings:
                 keep = _load_keep(value)
                 if keep is not None:
                     settings.edit.keep = keep
+                continue
+            if name in LISTS:
+                loaded = LISTS[name](value)
+                if loaded is not None:
+                    setattr(settings.edit, name, loaded)
+                continue
+            if name == "sound_shift" and not (_number(value)
+                                              and SHIFT_RANGE[0] <= value <= SHIFT_RANGE[1]):
                 continue
             if name == "speeds":
                 speeds = _load_speeds(value)
@@ -177,6 +188,16 @@ def _load_keep(value: Any) -> Optional[list[tuple[float, float]]]:
     return normalize_keep(ranges)
 
 
+def _load_tracks(value: Any) -> Optional[list[int]]:
+    if not isinstance(value, (list, tuple)) or not all(
+            isinstance(t, int) and not isinstance(t, bool) and 0 <= t < MAX_TRACKS for t in value):
+        return None
+    return sorted(set(value))
+
+
+LISTS = {"voices": load_voices, "hides": load_hides, "sound_tracks": _load_tracks}
+
+
 def _load_speeds(value: Any) -> Optional[list[tuple[float, float, float]]]:
     """Parts with their own speed from saved data, or None if anything about them is off."""
     if not isinstance(value, (list, tuple)) or len(value) > MAX_KEPT_RANGES:
@@ -205,7 +226,8 @@ def _compatible(default: Any, value: Any) -> bool:
 
 # Settings that describe how a particular file is framed and cut, as opposed to
 # how it should be exported. "Apply to all" and presets leave these alone.
-FRAMING_FIELDS = ("pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds")
+FRAMING_FIELDS = (
+    "pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds", "hides", "voices", "sound_shift")
 
 
 def apply_to(

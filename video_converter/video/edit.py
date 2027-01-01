@@ -8,8 +8,9 @@ from typing import Optional
 from ..captions import Logo, Subtitles, TextItem
 from ..i18n import N_
 from ..output import DEFAULT_VIDEO_FORMAT, GIF_FPS, GIF_WIDTH, OUTPUT_FORMATS
-from ..sound import DEFAULT_MUSIC_VOLUME, Sound
+from ..sound import DEFAULT_MUSIC_VOLUME, Sound, VoiceClip
 from ..timing import PartSpeed, Range, Segment, kept_segments, snap_segments, with_speeds
+from .hide import HideArea
 
 # Label -> (width, height) aspect ratio; None keeps the video's own shape.
 FORMATS = {
@@ -131,6 +132,11 @@ class VideoEdit:
     music: str = ""  # background music file; "" = none
     music_volume: float = DEFAULT_MUSIC_VOLUME  # dB, next to the video's own sound
     music_duck: bool = False  # lower the music while the video's sound plays
+    voices: list[VoiceClip] = field(default_factory=list)  # recordings over the finished video
+    voice_duck: bool = True  # lower the video's own sound while a recording is heard
+    sound_tracks: list[int] = field(default_factory=list)  # the tracks to hear; [] = the first
+    sound_shift: float = 0.0  # hear the sound this many seconds later (earlier, below 0)
+    hides: list[HideArea] = field(default_factory=list)  # parts of the picture to hide
     # text on the picture, see the captions package
     texts: list[TextItem] = field(default_factory=list)
     logo: Logo = field(default_factory=Logo)  # a logo or watermark over the whole video
@@ -152,7 +158,7 @@ class VideoEdit:
     def sound(self) -> Sound:
         return Sound(
             self.volume, self.normalize, self.audio_denoise, self.music, self.music_volume,
-            self.music_duck)
+            self.music_duck, self.voices, self.voice_duck, self.sound_tracks, self.sound_shift)
 
     @property
     def crops(self) -> bool:
@@ -163,8 +169,10 @@ class VideoEdit:
         cuts, and every step of a slider drag needs several.)"""
         return replace(
             self, keep=list(self.keep), speeds=list(self.speeds),
-            texts=[replace(text) for text in self.texts], logo=replace(self.logo),
-            subtitles=replace(self.subtitles))
+            sound_tracks=list(self.sound_tracks), voices=[replace(v) for v in self.voices],
+            hides=[replace(area)
+                   for area in self.hides], texts=[replace(text) for text in self.texts],
+            logo=replace(self.logo), subtitles=replace(self.subtitles))
 
     def segments(self, duration: Optional[float], fps: Optional[float] = None) -> list[Segment]:
         """The parts of a source `duration` seconds long that the export keeps. Given the source's

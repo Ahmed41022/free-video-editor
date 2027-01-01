@@ -48,7 +48,7 @@ def edit_fit(edit: VideoEdit, info: MediaInfo) -> tuple[VideoEdit, Optional[Size
     them."""
     segments = edit.segments(info.duration, info.fps)
     rate = output_rate(edit, info)
-    sound = (info.has_audio and not edit.mute) or bool(music_path(edit))
+    sound = (info.has_audio and not edit.mute) or bool(music_path(edit) or edit.voices)
     return plan_fit(
         edit, info, output_duration(segments, edit.speed), sound,
         float(rate) if rate else info.fps)
@@ -89,4 +89,5 @@ def wants_loudness_pass(edit: VideoEdit, info: MediaInfo) -> bool:
     (or in a GIF, which has none)."""
     if edit.output_format.codec == "gif":
         return False
-    return edit.normalize and ((info.has_audio and not edit.mute) or bool(music_path(edit)))
+    return edit.normalize and (
+        (info.has_audio and not edit.mute) or bool(music_path(edit) or edit.voices))

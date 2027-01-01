@@ -264,7 +264,9 @@ def convert_video(
     music = music_path(edit)
     # The result is written as "name.part.mp4" and gets its name when it is complete (see
     # staged_output).
-    with staged_output(job.output, [job.source, *([Path(music)] if music else [])],
+    with staged_output(job.output,
+                       [job.source, *([Path(music)] if music else []), *(Path(clip.file)
+                                                                         for clip in edit.voices)],
                        job.overwrite) as staged:
         job = VideoJob(job.source, staged.part, edit)
         measure = measure_command(ffmpeg, job, info) if wants_loudness_pass(edit, info) else None

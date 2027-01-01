@@ -23,7 +23,13 @@ def no_segments_error() -> ConversionError:
 
 def check_music(ffmpeg: str, sound: Sound, muted: bool = False) -> None:
     """Fail with a clear message when the background music can't be used. A `muted` export has no
-    music (Mute wins), so then there is nothing to check."""
+    music (Mute wins), so then there is nothing to check but the recordings."""
+    for clip in sound.voices:
+        if not Path(clip.file).is_file():
+            raise ConversionError(
+                tr(
+                    "A voice recording can't be found: {path}. Record it again under Sound, or "
+                    "remove it.", path=clip.file))
     if not sound.music or muted:
         return
     path = Path(sound.music)

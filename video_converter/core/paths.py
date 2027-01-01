@@ -140,11 +140,11 @@ def remove_folder(folder: Path, seconds: float = 2.0) -> None:
 
 
 @contextmanager
-def work_folder(prefix: str) -> Iterator[str]:
+def work_folder(prefix: str, parent: Optional[Path] = None) -> Iterator[str]:
     """A new temporary folder (its path, like `tempfile.TemporaryDirectory`) that is removed
     afterwards with `remove_folder`, so a file that is still in use never turns a finished or
-    cancelled export into an error."""
-    folder = tempfile.mkdtemp(prefix=prefix)
+    cancelled export into an error. It is among the temporary files, or in `parent`."""
+    folder = tempfile.mkdtemp(prefix=prefix, dir=parent)
     try:
         yield folder
     finally:
