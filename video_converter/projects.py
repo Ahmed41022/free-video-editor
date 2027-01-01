@@ -23,7 +23,6 @@ log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
 FOLDER_VARIABLE = "VIDEO_EDITOR_PROJECTS_DIR"  # where the projects are kept (for developers)
-NO_QUIT_PROMPT_VARIABLE = "VIDEO_EDITOR_NO_QUIT_PROMPT"  # set by the tests: closing never asks
 MAX_NAME_LENGTH = 80
 RECOVERY_PREFIX = "recovery-"
 THUMBNAIL_SUFFIX = ".jpg"
@@ -56,10 +55,6 @@ def default_folder() -> Path:
         return base / "Free Video Editor" / "projects"
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return base / "free-video-editor" / "projects"
-
-
-def quit_prompt_enabled() -> bool:
-    return not os.environ.get(NO_QUIT_PROMPT_VARIABLE)
 
 
 def now_text() -> str:

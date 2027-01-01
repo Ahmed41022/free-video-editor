@@ -161,7 +161,7 @@ class TimelineWidgetTests(unittest.TestCase):
     def setUp(self):
         from video_converter.ui.timeline import Timeline
         self.timeline = Timeline()
-        self.timeline.resize(524, 130)  # 500 px of track between the 12 px margins
+        self.timeline.resize(528, 160)  # 500 px of track between the 14 px margins
         self.timeline.setDuration(10.0)
         self.timeline.show()
         self.seeks, self.trims, self.finished = [], [], []
@@ -185,45 +185,45 @@ class TimelineWidgetTests(unittest.TestCase):
             QPoint(x1, y))
 
     def test_clicking_the_track_seeks(self):
-        self.drag(262, 262)  # the middle of the track
+        self.drag(264, 264)  # the middle of the track
         self.assertAlmostEqual(self.seeks[-1], 5.0, delta=0.05)
         self.assertEqual(self.trims, [])
 
     def test_dragging_the_start_handle_trims(self):
-        self.drag(12, 112)  # from 0 s to 2 s
+        self.drag(14, 114)  # from 0 s to 2 s
         start, end = self.trims[-1]
         self.assertAlmostEqual(start, 2.0, delta=0.05)
         self.assertIsNone(end)
         self.assertEqual(self.finished, [True])
 
     def test_dragging_the_end_handle_trims(self):
-        self.drag(512, 412)  # from 10 s to 8 s
+        self.drag(514, 414)  # from 10 s to 8 s
         self.assertAlmostEqual(self.trims[-1][1], 8.0, delta=0.05)
 
     def test_handles_cannot_cross(self):
         self.timeline.setTrim(4.0, 6.0)
-        self.drag(12 + 200, 12 + 450)  # drag the start handle past the end
+        self.drag(14 + 200, 14 + 450)  # drag the start handle past the end
         start, end = self.trims[-1]
         self.assertLess(start, end)
 
     def test_external_trim_updates_are_ignored_mid_drag(self):
         QTest.mousePress(
             self.timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-            QPoint(12, 60))
+            QPoint(14, 60))
         self.timeline.setTrim(5.0, None)  # e.g. an undo arriving while dragging
         self.assertIsNone(self.timeline.start)
         QTest.mouseRelease(
             self.timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-            QPoint(12, 60))
+            QPoint(14, 60))
 
 
 class TimelineCutTests(unittest.TestCase):
-    """The track is 500 px wide from x=12, so 50 px per second of a 10 s video."""
+    """The track is 500 px wide from x=14, so 50 px per second of a 10 s video."""
 
     def setUp(self):
         from video_converter.ui.timeline import Timeline
         self.timeline = Timeline()
-        self.timeline.resize(524, 130)
+        self.timeline.resize(528, 160)
         self.timeline.setDuration(10.0)
         self.timeline.show()
         self.timeline.setKeep([(2.0, 5.0), (7.0, 9.0)])
@@ -241,7 +241,7 @@ class TimelineCutTests(unittest.TestCase):
 
     @staticmethod
     def x(seconds):
-        return 12 + int(round(seconds * 50))
+        return 14 + int(round(seconds * 50))
 
     def press(self, x, button=None):
         QTest.mousePress(
@@ -308,8 +308,8 @@ class TimelineCutTests(unittest.TestCase):
         self.assertEqual(self.timeline.hit_test(self.x(5)), "cut")
         self.assertEqual(self.timeline.hit_test(self.x(5) + 6), "cut")
         self.assertEqual(self.timeline.hit_test(self.x(6)), "playhead")
-        self.assertEqual(self.timeline.hit_test(12), "in")
-        self.assertEqual(self.timeline.hit_test(512), "out")
+        self.assertEqual(self.timeline.hit_test(14), "in")
+        self.assertEqual(self.timeline.hit_test(514), "out")
         self.timeline.setKeep([])
         self.assertEqual(self.timeline.hit_test(self.x(5)), "playhead")
 
@@ -984,9 +984,8 @@ class MainWindowTests(unittest.TestCase):
         self.window.inspector.shape_group.button(2).click()  # 1:1
         self.assertEqual(item.settings.edit.aspect, (1, 1))
         self.window.undo_stack.undo()
-        self.assertEqual(item.settings.edit.aspect, (9, 16))
-        self.assertTrue(
-            self.window.inspector.shape_group.button(1).isChecked())  # the panel follows
+        self.assertIsNone(item.settings.edit.aspect)  # a file starts in its own shape
+        self.assertTrue(self.window.inspector.shape_group.button(0).isChecked())  # the bar follows
         self.window.undo_stack.redo()
         self.assertEqual(item.settings.edit.aspect, (1, 1))
 
@@ -1001,7 +1000,6 @@ class MainWindowTests(unittest.TestCase):
         slider.sliderReleased.emit()
         self.assertAlmostEqual(item.settings.edit.brightness, 0.3)
         self.assertEqual(self.window.undo_stack.count(), 1)
-        self.assertIn("adjusted", item.list_item.text())
         self.window.compare_button.click()  # the "after" view renders the adjustment
         self.assertTrue(
             pump(TIMEOUT, lambda: self.window.view.after_image is not None), "no preview")
@@ -1024,17 +1022,18 @@ class MainWindowTests(unittest.TestCase):
         self.window.undo_stack.undo()
         self.assertEqual(item.settings.edit.pos_x, 0.5)
 
-    def test_apply_to_all_keeps_each_files_framing(self):
+    def test_copying_the_edits_to_the_others_keeps_each_files_framing(self):
         self.load(self.landscape, self.portrait)
         first, second = self.window.items
         second.settings.edit.pos_x, second.settings.edit.start = 0.9, 1.0
-        self.window.media_list.setCurrentRow(0)
+        self.window.select_only_current()
         self.window.inspector.shape_group.button(2).click()  # 1:1 on the first file
-        self.window.apply_to_all()
+        self.assertIsNone(second.settings.edit.aspect)  # it was the only one selected
+        self.window.copy_settings_to_selected(first)
         self.assertEqual(second.settings.edit.aspect, (1, 1))
         self.assertEqual((second.settings.edit.pos_x, second.settings.edit.start), (0.9, 1.0))
         self.window.undo_stack.undo()  # one step undoes the whole batch
-        self.assertEqual(second.settings.edit.aspect, (9, 16))
+        self.assertIsNone(second.settings.edit.aspect)
 
     def test_trim_at_playhead_refuses_an_end_before_the_start(self):
         self.load(self.landscape)
@@ -1050,11 +1049,12 @@ class MainWindowTests(unittest.TestCase):
         out_dir = self.tmp / "exports"
         out_dir.mkdir(exist_ok=True)
         self.window._set_output_folder(out_dir)
-        self.window.export_current()
+        self.window.inspector.shape_group.button(1).click()  # 9:16
+        self.window.export_files([self.window.current])
         audio = self.window.current.settings.copy()
         audio.output = OUTPUT_AUDIO
         self.window.push_settings(audio, "Output")
-        self.window.export_current()
+        self.window.export_files([self.window.current])
         self.assertTrue(pump(60, lambda: not self.window.queue.busy), "exports never finished")
         outputs = sorted(p.name for p in out_dir.iterdir())
         self.assertEqual(outputs, ["landscape (phone).mp4", "landscape.mp3"])
@@ -1074,7 +1074,11 @@ class MainWindowTests(unittest.TestCase):
         self.window = MainWindow(FFMPEG, QSettings(str(self.ini), QSettings.Format.IniFormat))
         self.assertEqual(self.window.output_dir, self.tmp)
         self.assertIn("Mine", self.window.user_presets)
-        self.assertGreaterEqual(self.window.inspector.preset_box.findText("★ Mine"), 0)
+        self.load(self.landscape)
+        window = self.window.build_export()
+        names = [window.own_row.itemAt(n).widget() for n in range(window.own_row.count())]
+        self.assertIn("Mine", [button.text() for button in names if button is not None])
+        self.window.finish_export(False)
 
     def test_corrupt_saved_presets_do_not_break_startup(self):
         from video_converter.ui.main_window import MainWindow
@@ -1158,15 +1162,16 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(song.settings.output, OUTPUT_AUDIO)
 
     def test_every_common_audio_type_is_in_the_file_dialog_filter(self):
-        from video_converter.ui.main_window import FILE_FILTER
-        head = FILE_FILTER.split(";;")[0]
-        self.assertTrue(head.startswith("Videos and audio ("))
-        for ext in (".mp4", ".mkv", ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"):
+        from video_converter.ui.main_window import file_filter
+        head = file_filter().split(";;")[0]
+        self.assertTrue(head.startswith("Videos, photos and sound ("))
+        for ext in (".mp4", ".mkv", ".jpg", ".png", ".mp3", ".m4a", ".aac", ".wav", ".flac",
+                    ".ogg", ".opus"):
             self.assertIn(f"*{ext}", head)
         with mock.patch("video_converter.ui.main_window.library.QFileDialog.getOpenFileNames",
                         return_value=([], "")) as dialog:
             self.window.choose_files()
-        self.assertEqual(dialog.call_args.args[3], FILE_FILTER)
+        self.assertEqual(dialog.call_args.args[3], file_filter())
 
     def reverse_everything(self):
         """Make the open file a long one (about 50 GB to play backwards) and turn reverse on."""
@@ -1202,7 +1207,7 @@ class MainWindowTests(unittest.TestCase):
         self.reverse_everything()
         with mock.patch.object(QMessageBox, "question",
                                return_value=QMessageBox.StandardButton.No) as ask:
-            self.window.export_current()
+            self.window.export_files([self.window.current])
         ask.assert_called_once()
         self.assertIn("GB of memory", ask.call_args.args[2])
         self.assertEqual(self.window.queue.jobs, [])
@@ -1212,7 +1217,7 @@ class MainWindowTests(unittest.TestCase):
         self.reverse_everything()
         with mock.patch.object(QMessageBox, "question",
                                return_value=QMessageBox.StandardButton.Yes) as ask:
-            self.window.export_current()
+            self.window.export_files([self.window.current])
         ask.assert_called_once()
         self.assertEqual(len(self.window.queue.jobs), 1)
         self.stop_exports()
@@ -1220,30 +1225,33 @@ class MainWindowTests(unittest.TestCase):
     def test_the_question_can_be_switched_off_and_is_not_asked_for_small_exports(self):
         self.load(self.landscape)
         with mock.patch.object(QMessageBox, "question") as ask:
-            self.window.export_current()  # nothing reversed
+            self.window.export_files([self.window.current])  # nothing reversed
             self.reverse_everything()
             self.window.confirm_heavy_exports = False
-            self.window.export_current()
+            self.window.export_files([self.window.current])
         ask.assert_not_called()
         self.assertEqual(len(self.window.queue.jobs), 2)
         self.stop_exports()
 
     def test_export_all_asks_once_and_a_no_only_leaves_out_the_big_ones(self):
         self.load(self.landscape, self.third)
+        self.window.select_only_current()
         self.reverse_everything()  # the first file only
         with mock.patch.object(QMessageBox, "question",
                                return_value=QMessageBox.StandardButton.No) as ask:
-            self.window.export_all()
+            self.window.export_files(self.window.items)
         ask.assert_called_once()
         self.assertEqual([job.source.name for job in self.window.queue.jobs], ["third.mp4"])
         self.stop_exports()
 
     def test_joining_asks_about_a_huge_reversed_clip(self):
         self.load(self.landscape, self.third)
+        self.window.set_one_video(True)
         self.reverse_everything()
         with mock.patch.object(QMessageBox, "question",
                                return_value=QMessageBox.StandardButton.No) as ask:
-            self.window.join_clips()
+            self.window.set_one_video(True)
+            self.window.export_files(self.window.items)
         ask.assert_called_once()
         self.assertEqual(self.window.queue.jobs, [])
 
@@ -1294,7 +1302,7 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(item.settings.edit.keep, [keep[0]])
         self.assertEqual(self.window.undo_stack.count(), 2)
         self.assertEqual(self.window.player.segments, [keep[0]])  # playback skips the removed part
-        self.assertIn("1 cut", item.list_item.text())  # the list entry says so too
+        self.assertIn("1 cut", item.note)  # the list says so too
         self.assertIn("1 cut", item.list_item.toolTip())  # in full, even when cut short
 
         self.window.undo_stack.undo()
@@ -1331,7 +1339,7 @@ class MainWindowTests(unittest.TestCase):
         self.load(self.landscape)
         self.window.cut_at("remove", 1.0)
         self.assertEqual(self.window.current.settings.edit.keep, [])
-        self.assertIn("Split the video first", self.window.statusBar().currentMessage())
+        self.assertIn("Drag over a part", self.window.statusBar().currentMessage())
         self.assertEqual(self.window.undo_stack.count(), 0)
 
     def test_cut_parts_can_be_put_back_one_by_one_or_all_at_once(self):
@@ -1397,7 +1405,7 @@ class MainWindowTests(unittest.TestCase):
         self.window.split_button.click()
         self.assertEqual(len(self.window.current.settings.edit.keep), 2)
         self.seek(2.0)
-        self.window.inspector.remove_part_button.click()
+        self.window.cut_button.click()
         self.assertEqual(len(self.window.current.settings.edit.keep), 1)
 
     def names(self):
@@ -1405,8 +1413,7 @@ class MainWindowTests(unittest.TestCase):
 
     def listed(self):
         return [
-            self.window.media_list.item(row).text().split("\n")[0]
-            for row in range(self.window.media_list.count())
+            self.window._item_at(row).path.name for row in range(self.window.media_list.count())
         ]
 
     def test_dragging_a_file_in_the_list_reorders_the_items(self):
@@ -1429,6 +1436,7 @@ class MainWindowTests(unittest.TestCase):
             self.assertEqual(self.window.current.path.name, name)
             self.assertIs(self.window.current, self.window.items[row])
         self.window.media_list.setCurrentRow(2)  # landscape, now last
+        self.window.select_only_current()
         self.window.remove_selected()
         self.assertEqual(self.names(), ["portrait.mp4", "third.mp4"])
         self.assertEqual(self.listed(), self.names())
@@ -1453,7 +1461,10 @@ class MainWindowTests(unittest.TestCase):
         out_dir = self.tmp / "joined"
         out_dir.mkdir(exist_ok=True)
         self.window._set_output_folder(out_dir)
-        self.window.join_clips()
+        self.window.set_one_video(True)
+        self.window.inspector.shape_group.button(1).click()  # 9:16
+        self.window.set_one_video(True)
+        self.window.export_files(self.window.items)
         self.assertTrue(pump(90, lambda: not self.window.queue.busy), "the join never finished")
         job = self.window.queue.jobs[-1]
         self.assertEqual(job.state.value, "Done", job.error)
@@ -1469,21 +1480,12 @@ class MainWindowTests(unittest.TestCase):
         self.load(self.landscape, self.portrait, self.third)
         self.window.media_list.model().moveRow(
             QModelIndex(), 2, QModelIndex(), 0)  # third to the top
-        self.window.join_clips()
+        self.window.set_one_video(True)
+        self.window.export_files(self.window.items)
         job = self.window.queue.jobs[-1]
         self.assertEqual(
             [c.source.name for c in job.clips], ["third.mp4", "landscape.mp4", "portrait.mp4"])
         self.assertEqual(job.source.name, "third.mp4")
-        self.stop_exports()
-
-    def test_joining_only_the_selected_files(self):
-        self.load(self.landscape, self.portrait, self.third)
-        self.window.media_list.clearSelection()
-        self.window.media_list.item(0).setSelected(True)
-        self.window.media_list.item(2).setSelected(True)
-        self.window.join_clips()
-        job = self.window.queue.jobs[-1]
-        self.assertEqual([c.source.name for c in job.clips], ["landscape.mp4", "third.mp4"])
         self.stop_exports()
 
     def test_joining_uses_each_files_own_cuts_and_the_first_files_output(self):
@@ -1491,33 +1493,25 @@ class MainWindowTests(unittest.TestCase):
         first, second = self.window.items
         first.settings.edit.speed = 2.0
         second.settings.edit.keep = [(0.0, 0.5), (1.0, 2.0)]
-        self.window.join_clips()
+        self.window.set_one_video(True)
+        self.window.export_files(self.window.items)
         job = self.window.queue.jobs[-1]
         self.assertEqual([c.settings.edit.speed for c in job.clips], [2.0, 1.0])
         self.assertEqual(job.clips[1].settings.edit.keep, [(0.0, 0.5), (1.0, 2.0)])
         self.assertEqual(job.settings.edit.speed, 2.0)
         self.stop_exports()
 
-    def test_joining_a_single_file_is_refused_with_a_message(self):
+    def test_the_switch_to_one_video_is_there_from_two_files_on(self):
         self.load(self.landscape)
-        self.window.join_clips()
-        self.assertEqual(self.window.queue.jobs, [])
-        self.assertIn("two or more", self.window.statusBar().currentMessage())
-
-    def test_join_button_is_on_only_while_there_are_two_files(self):
-        self.assertFalse(self.window.join_button.isEnabled())
-        self.load(self.landscape, self.third)
-        self.assertTrue(self.window.join_button.isEnabled())
-        self.window.remove_selected()
-        self.assertFalse(self.window.join_button.isEnabled())
-
-    def test_join_button_follows_the_number_of_files(self):
-        self.load(self.landscape)
+        self.assertTrue(self.window.mode_bar.isHidden())
         self.load(self.third)  # added while the first file stays open
-        self.assertTrue(self.window.join_button.isEnabled())
-        self.window.media_list.setCurrentRow(1)
+        self.assertFalse(self.window.mode_bar.isHidden())
+        self.window.one_button.click()
+        self.assertTrue(self.window.one_video)
+        self.window.select_only_current()
         self.window.remove_selected()
-        self.assertFalse(self.window.join_button.isEnabled())
+        self.assertTrue(self.window.mode_bar.isHidden())
+        self.assertFalse(self.window.one_video)  # one file is not several in one
 
     def game_recording(self):
         """Make the open file look like a variable-rate game recording to the editor."""
@@ -1565,20 +1559,27 @@ class MainWindowTests(unittest.TestCase):
         self.window.media_list.setCurrentRow(0)
         self.assertFalse(self.window.inspector.rate_hint.isHidden())
 
-    def test_the_play_on_phone_preset_sets_the_file_up(self):
+    def test_my_phone_sets_the_file_up_when_it_is_exported_and_not_before(self):
         self.load(self.landscape)
         self.game_recording()
-        item = self.window.current
-        self.window.inspector.preset_box.setCurrentIndex(1)
+        item, inspector = self.window.current, self.window.inspector
+        window = self.window.build_export("phone")
+        self.assertEqual(inspector.rate_box.currentData(), 60)  # All options show it
+        self.assertEqual(inspector.size_box.currentData(), UP_TO_1080)
+        self.assertTrue(inspector.rate_hint.isHidden())
+        self.assertIsNone(item.settings.edit.frame_rate)
+        self.window.finish_export(False)
+        self.assertIsNone(item.settings.edit.frame_rate)
+        window = self.window.build_export("phone")
+        self.assertTrue(window.export_button.isEnabled())
+        self.window.finish_export(True)
         edit = item.settings.edit
         self.assertEqual(
             (edit.aspect, edit.resolution, edit.frame_rate, edit.crf, edit.mute),
             (None, UP_TO_1080, 60, 18, False))
-        self.assertTrue(self.window.inspector.rate_hint.isHidden())
-        self.assertEqual(self.window.inspector.rate_box.currentData(), 60)
-        self.assertEqual(self.window.inspector.size_box.currentData(), UP_TO_1080)
+        self.assertEqual(len(self.window.queue.jobs), 1)
+        self.stop_exports()
         self.window.undo_stack.undo()
-        self.assertEqual(item.settings.edit.aspect, (9, 16))
         self.assertIsNone(item.settings.edit.frame_rate)
 
 

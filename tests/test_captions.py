@@ -2213,6 +2213,12 @@ class LogoFileTests(unittest.TestCase):
         self.assertGreater(sum(1 for i in range(0, len(frame), 3) if frame[i] > 200), 300)
 
 
+def rounded(spans):
+    """Times to a billionth of a second: the two ways of working them out add up in another
+    order."""
+    return [(round(a, 9), round(b, 9)) for a, b in spans]
+
+
 class SpanMapperTests(unittest.TestCase):
 
     @staticmethod
@@ -2262,7 +2268,8 @@ class SpanMapperTests(unittest.TestCase):
                         a = rng.uniform(0, 110)
                         b = a + rng.uniform(0, 15)
                         self.assertEqual(
-                            mapper(a, b), self.reference(a, b, segments, speed, reverse),
+                            rounded(mapper(a, b)),
+                            rounded(self.reference(a, b, segments, speed, reverse)),
                             (segments, a, b, speed, reverse))
                         self.assertEqual(map_span(a, b, segments, speed, reverse), mapper(a, b))
 
@@ -2282,7 +2289,7 @@ class SpanMapperTests(unittest.TestCase):
         mapper = captions.SpanMapper(segments)
         fast = [mapper(a, b) for a, b in spans]
         fast_time = clock.perf_counter() - started
-        self.assertEqual(fast, slow)
+        self.assertEqual([rounded(s) for s in fast], [rounded(s) for s in slow])
         self.assertLess(fast_time, slow_time / 5)
         self.assertLess(fast_time, 0.25)
 

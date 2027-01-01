@@ -28,6 +28,7 @@ from video_converter.projects import (  # noqa: E402
 from tests.test_ui import make_video, pump  # noqa: E402
 
 FFMPEG = find_ffmpeg()
+SAVED = "Saved on this PC"
 
 
 def setUpModule():
@@ -254,8 +255,7 @@ class WindowCase(unittest.TestCase):
 
     def tearDown(self):
         for window in self.windows:
-            with mock.patch.dict(os.environ, {"VIDEO_EDITOR_NO_QUIT_PROMPT": "1"}):
-                window.close()
+            window.close()
             window.loader.shutdown(wait=True)
             window.deleteLater()
         self.windows = []
@@ -283,8 +283,8 @@ class WindowCase(unittest.TestCase):
         return mock.patch.object(QMessageBox, "question", return_value=button)
 
     def make_project(self, window, name="Trip"):
-        with self.name_is(name):
-            self.assertTrue(window.save_as_project())
+        self.assertTrue(window._keep_as_project(name))
+        self.assertTrue(window.save_work_now())
         return window.project
 
 
@@ -377,8 +377,8 @@ class SaveAndOpenTests(WindowCase):
         self.assertIn("Holiday", card.title.text())
         self.assertIsNotNone(card.info.thumbnail)
         self.assertFalse(card.picture.pixmap().isNull())
-        self.assertLessEqual(card.picture.pixmap().width(), 172)
-        self.assertRegex(card.date.text(), r"\d\d/\d\d/\d{4}$")
+        self.assertLessEqual(card.picture.pixmap().width(), 200)
+        self.assertRegex(card.date.text(), r"\d\d/\d\d/\d{4}")
         card.click()
         self.assertFalse(window.at_home)
 
@@ -390,10 +390,13 @@ class SaveAndOpenTests(WindowCase):
         window.show_home()
         self.assertTrue(window.home.loading)  # the page is up before every card is made
         self.assertTrue(pump(10, lambda: not window.home.loading))
+        self.assertEqual(len(window.home.project_cards), 5)  # the newest; the rest on demand
+        window.home.all_button.click()
+        self.assertTrue(pump(10, lambda: not window.home.loading))
         self.assertEqual(len(window.home.project_cards), 30)
         for card in window.home.project_cards:
             pixmap = card.picture.pixmap()
-            self.assertLessEqual(pixmap.width() * pixmap.height(), 172 * 97)
+            self.assertLessEqual(pixmap.width() * pixmap.height(), 200 * 112)
 
     def test_rename_and_delete_from_the_home_page(self):
         window = self.new_window([self.video])
@@ -413,23 +416,22 @@ class SaveAndOpenTests(WindowCase):
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
 class NamesTests(WindowCase):
 
-    def test_a_new_project_with_a_used_name_is_refused_with_a_message(self):
-        window = self.new_window(home=True)
-        with self.name_is("Trip"):
-            window.new_project()
-        window.show_home()
+    def test_naming_the_work_refuses_a_name_that_is_taken(self):
+        window = self.new_window([self.video])
+        window.projects.create("Trip")
         answers = iter([("TRIP", True), ("", True), ("Other", True)])
         with mock.patch.object(QInputDialog, "getText", side_effect=answers), \
                 mock.patch.object(QMessageBox, "warning") as warning:
-            window.new_project()
+            window.title_button.click()
         self.assertEqual(warning.call_count, 2)  # the same name in capitals, then an empty one
         self.assertIn("already a project called", warning.call_args_list[0].args[2])
         self.assertEqual(sorted(p.name for p in window.projects.list()), ["Other", "Trip"])
+        self.assertEqual(window.title_button.text(), "Other")
 
     def test_giving_up_on_the_name_makes_no_project(self):
-        window = self.new_window(home=True)
+        window = self.new_window([self.video])
         with mock.patch.object(QInputDialog, "getText", return_value=("", False)):
-            window.new_project()
+            window.title_button.click()
         self.assertEqual(window.projects.list(), [])
 
     def test_renaming_to_another_projects_name_is_refused(self):
@@ -450,24 +452,61 @@ class AutosaveTests(WindowCase):
     def test_autosave_says_saving_and_then_saved(self):
         window = self.new_window([self.video])
         self.make_project(window)
-        pump(10, lambda: window.save_label.text() == "Saved")
+        pump(10, lambda: window.save_label.text() == SAVED)
         window.save_label.setText("")
         window.autosave_interval = 0.0  # (otherwise the first save above spaces this one out)
         window.cut_at("split", 1.0)
         self.assertTrue(window._autosave_timer.isActive())
         self.assertTrue(pump(10, lambda: window.save_label.text() == "Saving…"))
-        self.assertTrue(pump(10, lambda: window.save_label.text() == "Saved"))
+        self.assertTrue(pump(10, lambda: window.save_label.text() == SAVED))
         saved = window.projects.load(window.project.id)
         self.assertTrue(ClipSettings.from_dict(saved.files[0].settings).edit.keep)
 
     def test_a_manual_save_shows_the_same(self):
         window = self.new_window([self.video])
         self.make_project(window)
-        pump(10, lambda: window.save_label.text() == "Saved")
+        pump(10, lambda: window.save_label.text() == SAVED)
         window.save_label.setText("")
         window.save_action.trigger()
         self.assertEqual(window.save_label.text(), "Saving…")
-        self.assertTrue(pump(10, lambda: window.save_label.text() == "Saved"))
+        self.assertIn("never have to save", window.statusBar().currentMessage())
+        self.assertTrue(pump(10, lambda: window.save_label.text() == SAVED))
+
+    def test_work_is_kept_by_itself_once_something_was_changed(self):
+        window = self.new_window([self.video])
+        window.save_work_now()
+        self.assertEqual(window.projects.list(), [])  # only opened: nothing worth keeping yet
+        window.cut_at("split", 1.0)
+        window.save_work_now()
+        self.assertEqual([p.name for p in window.projects.list()], ["clip"])
+        self.assertEqual(window.title_button.text(), "clip")
+        self.assertEqual(list(window.projects.folder.glob("recovery-*.json")), [])
+
+    def test_the_same_first_file_twice_gives_two_names(self):
+        window = self.new_window([self.video])
+        window.projects.create("clip")
+        window.cut_at("split", 1.0)
+        window.save_work_now()
+        self.assertEqual(sorted(p.name for p in window.projects.list()), ["clip", "clip 2"])
+
+    def test_a_file_name_that_is_no_good_as_a_name_still_works(self):
+        window = self.new_window([self.video])
+        long = self.tmp / f"{'x' * 120}.mp4"
+        long.write_bytes(self.video.read_bytes())
+        window.items[0].path = long
+        window.cut_at("split", 1.0)
+        window.save_work_now()
+        self.assertEqual(len(window.projects.list()), 1)
+
+    def test_one_video_is_kept_with_the_work(self):
+        window = self.new_window([self.video, self.second])
+        window.set_one_video(True)
+        window.save_work_now()
+        other = self.new_window()
+        other.open_project(window.project.id)
+        self.loaded(other)
+        self.assertTrue(other.one_video)
+        self.assertTrue(other.one_button.isChecked())
 
     def test_nothing_is_written_while_nothing_changes(self):
         window = self.new_window([self.video])
@@ -501,48 +540,33 @@ class AutosaveTests(WindowCase):
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
 class QuitTests(WindowCase):
 
-    def setUp(self):
-        super().setUp()
-        patcher = mock.patch.dict(os.environ, {"VIDEO_EDITOR_NO_QUIT_PROMPT": ""})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_cancel_keeps_the_app_open(self):
+    def test_closing_never_asks_and_keeps_the_work(self):
         window = self.new_window([self.video])
-        with self.click("Cancel"):
-            self.assertFalse(window.close())
-        self.assertFalse(window.closed)
+        window.cut_at("split", 1.0)
+        with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("asked")), \
+                mock.patch.object(QMessageBox, "question", side_effect=AssertionError("asked")):
+            self.assertTrue(window.close())
+        self.assertEqual([p.name for p in window.projects.list()], ["clip"])
+        self.assertEqual(list(window.projects.folder.glob("recovery-*.json")), [])
 
-    def test_closing_the_question_keeps_the_app_open(self):
-        window = self.new_window([self.video])
-        with mock.patch.object(QMessageBox, "exec", return_value=0), \
-                mock.patch.object(QMessageBox, "clickedButton", return_value=None):
-            self.assertFalse(window.close())
-        self.assertFalse(window.closed)
-
-    def test_discard_quits_and_leaves_nothing_to_recover(self):
+    def test_files_that_were_only_opened_leave_nothing(self):
         window = self.new_window([self.video])
         window.save_work_now()
         self.assertEqual(len(list(window.projects.folder.glob("recovery-*.json"))), 1)
-        with self.click("Discard"):
-            self.assertTrue(window.close())
-        self.assertTrue(window.closed)
+        self.assertTrue(window.close())
         self.assertEqual(list(window.projects.folder.glob("recovery-*.json")), [])
         self.assertEqual(window.projects.list(), [])
 
-    def test_save_as_a_project_names_it_and_quits(self):
+    def test_work_that_cannot_be_saved_asks_before_it_is_lost(self):
         window = self.new_window([self.video])
-        with self.click("Save as a project…"), self.name_is("Kept"):
-            self.assertTrue(window.close())
-        self.assertEqual([p.name for p in window.projects.list()], ["Kept"])
-        self.assertEqual(list(window.projects.folder.glob("recovery-*.json")), [])
-
-    def test_giving_up_on_the_name_keeps_the_app_open(self):
-        window = self.new_window([self.video])
-        with self.click("Save as a project…"), \
-                mock.patch.object(QInputDialog, "getText", return_value=("", False)):
+        window.cut_at("split", 1.0)
+        full = mock.patch.object(ProjectStore, "save", side_effect=OSError("full"))
+        recovery = mock.patch.object(ProjectStore, "write_recovery", side_effect=OSError("full"))
+        with full, recovery, self.question(False):
             self.assertFalse(window.close())
-        self.assertEqual(window.projects.list(), [])
+        self.assertFalse(window.closed)
+        with full, recovery, self.question(True):
+            self.assertTrue(window.close())
 
     def test_a_project_is_just_saved_and_there_is_no_question(self):
         window = self.new_window([self.video])
@@ -559,16 +583,21 @@ class QuitTests(WindowCase):
         with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("asked")):
             self.assertTrue(window.close())
 
-    def test_leaving_unsaved_work_for_another_project_asks_too(self):
+    def test_opening_other_work_keeps_what_was_open(self):
         window = self.new_window([self.video])
+        window.cut_at("split", 1.0)
         other = window.projects.create("Other")
-        with self.click("Cancel"):
-            window.open_project(other.id)
-        self.assertEqual(len(window.items), 1)
-        self.assertIsNone(window.project)
-        with self.click("Discard"):
-            window.open_project(other.id)
+        window.open_project(other.id)
         self.assertEqual(window.project.id, other.id)
+        self.assertEqual(sorted(p.name for p in window.projects.list()), ["Other", "clip"])
+
+    def test_starting_something_new_keeps_what_was_open(self):
+        window = self.new_window([self.video])
+        window.cut_at("split", 1.0)
+        window.new_work()
+        self.assertTrue(window.at_home)
+        self.assertEqual(window.items, [])
+        self.assertEqual([p.name for p in window.projects.list()], ["clip"])
 
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
@@ -593,11 +622,10 @@ class RecoveryTests(WindowCase):
         self.loaded(fresh)
         self.assertEqual([i.path for i in fresh.items], [self.video, self.second])
         self.assertEqual(fresh.items[0].settings.edit.target_mb, 6.0)
-        self.assertIsNone(fresh.project)
         self.assertFalse(fresh.at_home)
-        # this run holds its own copy now, and the old one is gone: nothing is offered twice
-        left = list(fresh.projects.folder.glob("recovery-*.json"))
-        self.assertEqual([p.name for p in left], [f"recovery-{fresh.session}.json"])
+        # it is kept as work of its own now, and nothing is offered twice
+        self.assertEqual([p.name for p in fresh.projects.list()], ["clip"])
+        self.assertEqual(list(fresh.projects.folder.glob("recovery-*.json")), [])
 
     def test_a_clean_exit_removes_the_recovery_copy(self):
         window = self.new_window([self.video])
@@ -688,7 +716,6 @@ class LanguageRestartTests(WindowCase):
         reopened.start_up(resume and {"work": resume["work"]}, [])
         self.loaded(reopened)
         self.assertEqual(reopened.items[0].settings.edit.target_mb, 3.0)
-        self.assertIsNone(reopened.project)
         self.assertFalse(Path(resume["work"]).exists())  # taken over, not offered again later
 
     def test_a_restart_that_cannot_start_leaves_the_work_alone(self):
@@ -734,14 +761,15 @@ class ProjectArabicTests(WindowCase):
         self.assertTrue(pump(10, lambda: not window.home.loading and window.home.project_cards))
         card = window.home.project_cards[0]
         self.assertEqual(card.layoutDirection(), Qt.LayoutDirection.RightToLeft)
-        self.assertIn("حُفظ", card.date.text())
+        self.assertIn("ملف واحد", card.date.text())
         self.assertEqual(re.findall(r"[\u0660-\u0669]", card.date.text()), [])  # Western digits
-        self.assertEqual(card.rename_button.text(), "إعادة تسمية")
+        names = [action.text() for action in card.more_button.menu().actions()]
+        self.assertEqual(names, ["إعادة تسمية", "حذف"])
         window.save_label.setText("")
         window.show_editor()
         window.save_action.trigger()
         self.assertEqual(window.save_label.text(), "جارٍ الحفظ…")
-        self.assertTrue(pump(10, lambda: window.save_label.text() == "تم الحفظ"))
+        self.assertTrue(pump(10, lambda: window.save_label.text() == "محفوظ على هذا الكمبيوتر"))
 
 
 if __name__ == "__main__":

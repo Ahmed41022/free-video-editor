@@ -107,7 +107,7 @@ class ShortcutKeyTests(WindowTestCase):
     def add_text(self):
         self.load(self.first)
         panel = self.window.inspector.captions
-        self.window.inspector.captions_section.header.setChecked(True)
+        self.window.show_tool("text")
         panel.add_button.click()
         self.assertEqual(len(self.window.current.settings.edit.texts), 1)
         self.assertTrue(panel.text_box.isVisible())
@@ -199,8 +199,10 @@ class WheelTests(WindowTestCase):
     def test_the_wheel_over_a_setting_scrolls_the_panel_instead_of_changing_it(self):
         self.load(self.first)
         inspector = self.window.inspector
+        self.window.show_tool("picture")
+        self.window.resize(1200, 620)
         pump(0.3)
-        combo = inspector.format_box
+        combo = inspector.stabilize_box
         bar = inspector.verticalScrollBar()
         self.assertGreater(bar.maximum(), 0, "the panel has nothing to scroll")
         inspector.ensureWidgetVisible(combo)
@@ -231,8 +233,9 @@ class WheelTests(WindowTestCase):
     def test_a_setting_with_the_keyboard_focus_still_takes_the_wheel(self):
         self.load(self.first)
         inspector = self.window.inspector
+        self.window.show_tool("picture")
         pump(0.3)
-        combo = inspector.format_box
+        combo = inspector.stabilize_box
         combo.setFocus()
         self.assertTrue(combo.hasFocus())
         index = combo.currentIndex()
@@ -247,6 +250,7 @@ class UndoAcrossFilesTests(WindowTestCase):
         window = self.window
         first, second = window.items
         self.assertIs(window.current, first)
+        window.select_only_current()
         window.inspector.shape_group.button(2).click()  # 1:1, on the first file
         self.assertEqual(first.settings.edit.aspect, (1, 1))
         window.media_list.setCurrentRow(1)
@@ -254,8 +258,8 @@ class UndoAcrossFilesTests(WindowTestCase):
         window.undo_stack.undo()
         self.assertIs(window.current, first, "undo changed a file that is not on show")
         self.assertEqual(window.media_list.currentRow(), 0)
-        self.assertEqual(first.settings.edit.aspect, (9, 16))
-        self.assertEqual(window.inspector.settings.edit.aspect, (9, 16))
+        self.assertIsNone(first.settings.edit.aspect)
+        self.assertIsNone(window.inspector.settings.edit.aspect)
         window.media_list.setCurrentRow(1)
         window.undo_stack.redo()
         self.assertIs(window.current, first)
@@ -268,14 +272,17 @@ class UndoAcrossFilesTests(WindowTestCase):
         window.inspector.shape_group.button(2).click()
         self.assertIs(window.current, window.items[1])
 
-    def test_apply_to_all_leaves_the_selection_alone(self):
+    def test_a_change_to_several_files_is_one_step_and_leaves_the_selection_alone(self):
         self.load(self.first, self.second)
         window = self.window
+        self.assertEqual(len(window.selected_items()), 2)  # they came in together
         window.inspector.shape_group.button(2).click()
-        window.apply_to_all()
-        self.assertIs(window.current, window.items[0])
+        self.assertEqual([i.settings.edit.aspect for i in window.items], [(1, 1), (1, 1)])
+        self.assertEqual(window.undo_stack.count(), 1)
         window.undo_stack.undo()
+        self.assertEqual([i.settings.edit.aspect for i in window.items], [None, None])
         self.assertIs(window.current, window.items[0])
+        self.assertEqual(len(window.selected_items()), 2)
 
 
 class RemovingFilesTests(WindowTestCase):
@@ -285,10 +292,7 @@ class RemovingFilesTests(WindowTestCase):
 
     def listed(self):
         window = self.window
-        return [
-            window.media_list.item(row).text().split("\n")[0]
-            for row in range(window.media_list.count())
-        ]
+        return [window._item_at(row).path.name for row in range(window.media_list.count())]
 
     def test_removing_a_file_keeps_the_history_of_the_others(self):
         self.load(self.first, self.second)
@@ -297,6 +301,7 @@ class RemovingFilesTests(WindowTestCase):
         window.media_list.setCurrentRow(1)
         window.inspector.shape_group.button(2).click()  # an edit of the second file
         window.media_list.setCurrentRow(0)
+        window.select_only_current()
         window.remove_selected()
         self.assertEqual(self.names(), ["second.mp4"])
         self.assertTrue(window.undo_stack.canUndo())
@@ -304,12 +309,13 @@ class RemovingFilesTests(WindowTestCase):
         window.undo_stack.undo()  # takes the removal back
         self.assertEqual(self.names(), ["first.mp4", "second.mp4"])
         window.undo_stack.undo()  # and the edit of the second file is still there
-        self.assertEqual(second.settings.edit.aspect, (9, 16))
+        self.assertIsNone(second.settings.edit.aspect)
 
     def test_undo_puts_the_file_back_where_it_was_with_its_settings(self):
         self.load(self.first, self.second)
         window = self.window
         first, second = window.items
+        window.select_only_current()
         window.inspector.shape_group.button(2).click()
         thumbs = len(first.thumbs)
         self.assertGreater(thumbs, 0)
@@ -346,6 +352,7 @@ class RemovingFilesTests(WindowTestCase):
         make_video(third, seconds=1)
         self.load(self.first, self.second, third)
         window = self.window
+        window.media_list.clearSelection()
         window.media_list.item(0).setSelected(True)
         window.media_list.item(2).setSelected(True)
         window.remove_selected()
@@ -390,11 +397,12 @@ class AudioOnlyTests(WindowTestCase):
             OUTPUT_AUDIO)
         self.assertEqual(apply_preset(ClipSettings(), PRESETS[names[1]]).output, OUTPUT_VIDEO)
         self.load(self.song)
-        box = self.window.inspector.preset_box
-        box.setCurrentIndex(box.findData(("builtin", names[1])))
+        window = self.window.build_export("youtube")  # which a song can't go to
+        self.assertEqual(window.destination.key, "sound")
+        self.assertFalse(window.cards["youtube"].isEnabled())
+        self.window.finish_export(True)
         self.assertEqual(self.window.current.settings.output, OUTPUT_AUDIO)
-        job = self.window._make_job(self.window.current)
-        self.assertEqual(job.settings.output, OUTPUT_AUDIO)
+        self.assertEqual(self.window.queue.jobs[0].settings.output, OUTPUT_AUDIO)
 
     def test_undo_never_turns_a_song_into_a_video_export(self):
         from video_converter.project import ClipSettings
@@ -430,49 +438,46 @@ class BrokenFileTests(WindowTestCase):
         self.assertTrue(item.error)
         self.assertFalse(window.export_button.isEnabled())
         self.assertIn("Can't export broken.mp4", window.export_button.toolTip())
-        window.export_current()
+        window.export_files(window.items)
         self.assertEqual(window.queue.jobs, [])
-        self.assertIn("Can't export broken.mp4", window.statusBar().currentMessage())
-        self.assertIn(item.error, window.statusBar().currentMessage())
 
-    def test_export_all_names_the_file_it_left_out(self):
+    def test_exporting_several_says_what_is_left_out(self):
         self.load(self.broken, self.first)
         window = self.window
-        window.export_all()
-        self.assertEqual(len(window.queue.jobs), 1)
-        message = window.statusBar().currentMessage()
-        self.assertIn("Added 1 export to the queue.", message)
-        self.assertIn("Left out 1 file that is still loading or can't be read:", message)
-        self.assertIn("broken.mp4", message)
+        window.select_all_files()
+        export = window.build_export("phone")
+        self.assertIn("1 file can't be read and is left out", export.summary.text())
+        self.assertTrue(export.export_button.isEnabled())
+        window.finish_export(True)
+        self.assertEqual([job.source.name for job in window.queue.jobs], ["first.mp4"])
 
     def test_export_is_on_again_for_a_good_file(self):
         self.load(self.broken, self.first)
         window = self.window
         window.media_list.setCurrentRow(1)
         self.assertTrue(window.export_button.isEnabled())
-        self.assertEqual(window.export_button.toolTip(), "Export the selected file (Ctrl+E)")
-        window.media_list.setCurrentRow(0)
-        self.assertFalse(window.export_button.isEnabled())
+        self.assertEqual(
+            window.export_button.toolTip(), "Choose where the video is going (Ctrl+E)")
 
     def test_a_row_that_cannot_be_read_has_no_settings_summary(self):
         self.load(self.broken, self.first)
-        broken, good = (item.list_item.text() for item in self.window.items)
-        self.assertNotIn("MP4", broken)
-        self.assertNotIn("original shape", broken)
-        self.assertIn("MP4", good)
-        self.assertEqual(len(broken.splitlines()), 2)
+        broken, good = self.window.items
+        self.assertEqual(broken.note, broken.error)
+        self.assertEqual(broken.length_text, "")
+        self.assertIn("320 × 180", good.note)
+        self.assertEqual(good.length_text, "0:02")
 
     def test_files_that_are_not_media_are_not_added(self):
         notes = self.tmp / "notes.txt"
         notes.write_text("hello")
-        photo = self.tmp / "photo.jpg"
-        photo.write_bytes(b"\xff\xd8\xff")
+        photo = self.tmp / "photo.psd"
+        photo.write_bytes(b"8BPS")
         window = self.window
         self.assertEqual(window.add_paths([notes, photo]), 0)
         self.assertEqual(window.items, [])
         message = window.statusBar().currentMessage()
         self.assertIn("notes.txt", message)
-        self.assertIn("photo.jpg", message)
+        self.assertIn("photo.psd", message)
         self.assertEqual(window.add_paths([self.first, notes]), 1)
         self.assertEqual([i.path.name for i in window.items], ["first.mp4"])
         self.assertIn("notes.txt", window.statusBar().currentMessage())
@@ -602,7 +607,7 @@ class TimelineTextTests(unittest.TestCase):
     def test_the_thumbnails_and_the_waveform_fill_the_track_from_its_left_edge(self):
         from PySide6.QtGui import QColor, QPixmap
         from video_converter.ui import theme
-        from video_converter.ui.timeline import RULER_H, THUMBS_H, WAVE_H, Timeline
+        from video_converter.ui.timeline import RULER_H, Timeline
         timeline = Timeline()
         self.addCleanup(timeline.deleteLater)
         timeline.resize(800, 160)
@@ -613,7 +618,8 @@ class TimelineTextTests(unittest.TestCase):
         timeline.setWaveform([1.0] * 600)
         image = timeline.grab().toImage()
         left, width = int(timeline.track_left), int(timeline.track_width)
-        thumbs_y, wave_y = RULER_H + THUMBS_H // 2, RULER_H + THUMBS_H + 4 + WAVE_H // 2
+        high, low = timeline._heights()
+        thumbs_y, wave_y = RULER_H + int(high / 2), RULER_H + int(high + low / 2)
         accent = QColor(theme.colors()["accent"])
         for x in (left + 4, left + width // 4, left + width // 2, left + width - 4):
             self.assertEqual(
