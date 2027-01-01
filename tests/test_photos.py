@@ -50,8 +50,9 @@ class RealTests(unittest.TestCase):
                 "-pix_fmt", "yuv420p", "-c:a", "aac")
         cls.photo = cls.tmp / "صورة photo.jpg"
         make(
-            cls.photo, "-f", "lavfi", "-i", "color=white:s=300x401", "-frames:v", "1", "-pix_fmt",
-            "yuvj420p")
+            cls.photo, "-f", "lavfi", "-i",
+            "color=white:s=300x402,format=rgb24,crop=300:401:0:0:exact=1", "-frames:v", "1",
+            "-pix_fmt", "yuvj420p")
 
     def part(self, path, **edit):
         edit = {**dict(aspect=None, use_gpu=False), **edit}

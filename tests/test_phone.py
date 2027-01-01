@@ -159,12 +159,10 @@ class PresetTests(unittest.TestCase):
         result = apply(BY_KEY["phone"], base, shape=False)
         self.assertEqual(result.output, OUTPUT_VIDEO)
         edit = result.edit
-        self.assertIsNone(edit.aspect)
-        self.assertEqual(
-            (edit.resolution, edit.frame_rate, edit.crf, edit.mute), (UP_TO_1080, 60, 18, False))
+        self.assertEqual((edit.resolution, edit.frame_rate, edit.crf), (UP_TO_1080, 60, 18))
         # Everything else is the file's own.
         expected = VideoEdit(
-            aspect=None, fit="blur", resolution=UP_TO_1080, crf=18, mute=False, frame_rate=60,
+            aspect=(4, 5), fit="blur", resolution=UP_TO_1080, crf=18, mute=True, frame_rate=60,
             rotate=90, speed=2.0, zoom=1.5, start=1.0, brightness=0.2)
         self.assertEqual(edit, expected)
 

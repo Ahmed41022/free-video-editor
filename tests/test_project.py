@@ -7,8 +7,8 @@ from pathlib import Path
 from video_converter.captions import Logo, Subtitles, TextItem
 from video_converter.core import DEFAULT_QUALITY, QUALITY_PRESETS
 from video_converter.project import (
-    FRAMING_FIELDS, MAX_KEPT_RANGES, OUTPUT_AUDIO, OUTPUT_VIDEO, PRESETS, ClipSettings,
-    apply_preset, apply_to, describe, describe_join, output_file_for,
+    FRAMING_FIELDS, MAX_KEPT_RANGES, OUTPUT_AUDIO, OUTPUT_VIDEO, ClipSettings, apply_to, describe,
+    describe_join, output_file_for,
 )
 from video_converter.timing import FADE_MAX, SPEED_MAX, SPEED_MIN
 from video_converter.sound import VoiceClip
@@ -374,91 +374,6 @@ class ApplyToTests(unittest.TestCase):
             self.assertIsNot(result.edit, self.source.edit)
 
 
-class PresetTests(unittest.TestCase):
-
-    def test_only_the_presets_keys_change(self):
-        base = custom_settings()
-        base.edit.rotate, base.edit.flip, base.edit.mute = 90, True, True
-        preset = PRESETS["Square post (1:1)"]
-        result = apply_preset(base, preset)
-
-        self.assertEqual(result.output, OUTPUT_VIDEO)
-        for key, value in preset.items():
-            if key != "output":
-                self.assertEqual(getattr(result.edit, key), value)
-        for f in fields(VideoEdit):
-            if f.name not in preset:
-                self.assertEqual(getattr(result.edit, f.name), getattr(base.edit, f.name), f.name)
-        self.assertEqual(result.audio_quality, base.audio_quality)
-
-    def test_returns_a_copy_and_leaves_the_input_alone(self):
-        base = custom_settings()
-        before = base.copy()
-        result = apply_preset(base, PRESETS["TikTok, Reels, Shorts"])
-        self.assertIsNot(result, base)
-        self.assertEqual(base, before)
-        result.edit.zoom = 5.0
-        self.assertEqual(base, before)
-
-    def test_audio_preset_leaves_video_edit_alone(self):
-        base = ClipSettings(edit=VideoEdit(aspect=(1, 1), fit="bars", zoom=2.0))
-        result = apply_preset(base, PRESETS["MP3 audio"])
-        self.assertEqual(result.output, OUTPUT_AUDIO)
-        self.assertEqual(result.edit, base.edit)
-
-    def test_preset_with_audio_quality(self):
-        result = apply_preset(ClipSettings(), {"audio_quality": "320 kbps"})
-        self.assertEqual(result.audio_quality, "320 kbps")
-        self.assertEqual(result.edit, VideoEdit())
-
-    def test_every_preset_applies_and_survives_a_round_trip(self):
-        self.assertTrue(PRESETS)
-        for name, values in PRESETS.items():
-            for base in (ClipSettings(), custom_settings()):
-                with self.subTest(preset=name):
-                    result = apply_preset(base, values)
-                    self.assertEqual(
-                        ClipSettings.from_dict(json.loads(json.dumps(result.to_dict()))), result)
-                    # Applying twice changes nothing more.
-                    self.assertEqual(apply_preset(result, values), result)
-
-    def test_preset_values_are_valid_settings(self):
-        # A preset that holds an invalid value would be dropped silently when saved and reloaded.
-        for name, values in PRESETS.items():
-            with self.subTest(preset=name):
-                result = apply_preset(ClipSettings(), values)
-                self.assertIn(result.output, (OUTPUT_VIDEO, OUTPUT_AUDIO))
-                loaded = ClipSettings.from_dict(result.to_dict())
-                self.assertEqual(loaded.edit.fit, result.edit.fit)
-                self.assertEqual(loaded.edit.aspect, result.edit.aspect)
-                self.assertEqual(loaded.edit.crf, result.edit.crf)
-                self.assertEqual(loaded.edit.resolution, result.edit.resolution)
-
-    def test_presets_do_not_touch_framing_or_trim(self):
-        base = custom_settings()
-        for name, values in PRESETS.items():
-            with self.subTest(preset=name):
-                result = apply_preset(base, values)
-                for field_name in FRAMING_FIELDS:
-                    self.assertEqual(
-                        getattr(result.edit, field_name), getattr(base.edit, field_name))
-
-    def test_presets_do_not_touch_cuts_speed_or_fades(self):
-        base = custom_settings()
-        for name, values in PRESETS.items():
-            with self.subTest(preset=name):
-                edit = apply_preset(base, values).edit
-                for field_name in ("keep", "speed", "reverse", "fade_in", "fade_out",
-                                   "audio_fade_in", "audio_fade_out"):
-                    self.assertEqual(getattr(edit, field_name), getattr(base.edit, field_name))
-
-    def test_preset_dicts_are_not_modified_by_applying_them(self):
-        snapshot = {name: dict(values) for name, values in PRESETS.items()}
-        for values in PRESETS.values():
-            apply_preset(custom_settings(), values).edit.zoom = 7.0
-        self.assertEqual(PRESETS, snapshot)
-
-
 class OutputFileTests(unittest.TestCase):
 
     def setUp(self):
@@ -739,11 +654,6 @@ class DescribeTests(unittest.TestCase):
             describe_join(ClipSettings(output=OUTPUT_AUDIO, audio_quality="320 kbps"), 4),
             "MP3 · 320 kbps · 4 clips joined")
 
-    def test_every_preset_can_be_described(self):
-        for name, values in PRESETS.items():
-            with self.subTest(preset=name):
-                self.assertTrue(describe(apply_preset(ClipSettings(), values)))
-
 
 class PictureSettingsTests(unittest.TestCase):
 
@@ -791,13 +701,6 @@ class PictureSettingsTests(unittest.TestCase):
         self.assertEqual(
             (result.edit.look, result.edit.contrast, result.edit.stabilize),
             ("warm", 1.4, "strong"))
-
-    def test_presets_leave_the_picture_alone(self):
-        base = ClipSettings(edit=VideoEdit(look="cool", gamma=1.5, stabilize="light"))
-        for name, values in PRESETS.items():
-            with self.subTest(preset=name):
-                edit = apply_preset(base, values).edit
-                self.assertEqual((edit.look, edit.gamma, edit.stabilize), ("cool", 1.5, "light"))
 
     def test_describe_mentions_the_look_adjustments_and_stabilizing(self):
         text = describe(

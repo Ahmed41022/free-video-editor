@@ -16,9 +16,7 @@ from video_converter.core import (
     MediaInfo, check_music, convert, find_ffmpeg, mp3_command, probe_media,
 )
 from video_converter.jobs import Job, run_job
-from video_converter.project import (
-    OUTPUT_AUDIO, PRESETS, ClipSettings, apply_preset, apply_to, describe,
-)
+from video_converter.project import (OUTPUT_AUDIO, ClipSettings, apply_to, describe, )
 from video_converter.sound import (
     AUDIO_DENOISE, DEFAULT_MUSIC_VOLUME, LIMITER, Loudness, Sound, clip_filters, loudnorm,
     master_filters, parse_loudness,
@@ -520,17 +518,13 @@ class SoundSettingsTests(unittest.TestCase):
         edit = ClipSettings.from_dict({"edit": {"speed": 1.5, "mute": True}}).edit
         self.assertEqual((edit.speed, edit.volume, edit.music), (1.5, 0.0, ""))
 
-    def test_apply_to_all_copies_the_sound_settings_and_presets_leave_them_alone(self):
+    def test_copying_the_edits_copies_the_sound_settings(self):
         source = ClipSettings(
             edit=VideoEdit(volume=3.0, normalize=True, music="a.mp3", music_duck=True))
         result = apply_to(ClipSettings(), source)
         self.assertEqual(
             (result.edit.volume, result.edit.normalize, result.edit.music, result.edit.music_duck),
             (3.0, True, "a.mp3", True))
-        for name, values in PRESETS.items():
-            with self.subTest(preset=name):
-                edit = apply_preset(source, values).edit
-                self.assertEqual((edit.volume, edit.normalize, edit.music), (3.0, True, "a.mp3"))
 
     def test_the_summary_mentions_what_is_done_to_the_sound(self):
         text = describe(

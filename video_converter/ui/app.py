@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -186,3 +186,6 @@ def main(paths: Optional[list[str]] = None) -> int:
         return app.exec()
     finally:
         instance.close()
+        # The window goes before the application does: Qt crashes when it is the other way round.
+        window.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

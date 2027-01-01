@@ -202,7 +202,7 @@ class QueuePanel(QFrame):
         cancel_all = QPushButton(tr("Cancel all"))
         cancel_all.clicked.connect(self.queue.cancel_all)
         self.retry_button = QPushButton()
-        self.retry_button.clicked.connect(lambda: self.retry())
+        self.retry_button.clicked.connect(self._retry_all)
         self.retry_button.hide()
         header.addWidget(self.retry_button)
         header.addWidget(self.pause_button)
@@ -254,6 +254,9 @@ class QueuePanel(QFrame):
             self.queue.resume()
         else:
             self.queue.pause()
+
+    def _retry_all(self) -> None:
+        self.retry()
 
     def retry(self, job_id: Optional[int] = None) -> None:
         """Export again what failed: one job, or all of them."""

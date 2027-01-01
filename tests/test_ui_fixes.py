@@ -389,13 +389,7 @@ class AudioOnlyTests(WindowTestCase):
         self.assertTrue(video.isEnabled(), "a video must be able to choose Video")
         self.assertEqual(video.toolTip(), "")
 
-    def test_a_preset_keeps_a_song_an_mp3(self):
-        from video_converter.project import PRESETS, apply_preset, ClipSettings
-        names = list(PRESETS)
-        self.assertEqual(
-            apply_preset(ClipSettings(), PRESETS[names[1]], has_picture=False).output,
-            OUTPUT_AUDIO)
-        self.assertEqual(apply_preset(ClipSettings(), PRESETS[names[1]]).output, OUTPUT_VIDEO)
+    def test_a_destination_keeps_a_song_an_mp3(self):
         self.load(self.song)
         window = self.window.build_export("youtube")  # which a song can't go to
         self.assertEqual(window.destination.key, "sound")
