@@ -4,7 +4,7 @@ the signals between them."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QFont, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy,
     QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
@@ -77,7 +77,7 @@ class LayoutMixin:
         self.setCentralWidget(root)
         self.setMinimumSize(QSize(900, 560))
 
-        self.messages = Messages(root)
+        self.messages = Messages(root, self.view)
         self.setStatusBar(self.messages)
         self._build_update_banner()
         self._build_menus()
@@ -162,9 +162,11 @@ class LayoutMixin:
                                                                    self.redo_action)):
             button.setAutoRaise(True)
             button.clicked.connect(act.trigger)
-            act.changed.connect(lambda button=button, act=act: self._sync_undo(button, act))
-            self._sync_undo(button, act)
             row.addWidget(button)
+        for signal in (self.undo_stack.canUndoChanged, self.undo_stack.canRedoChanged,
+                       self.undo_stack.undoTextChanged, self.undo_stack.redoTextChanged):
+            signal.connect(self._sync_undo)
+        self._sync_undo()
         row.addStretch(1)
         self.search_button = QPushButton(tr("Find anything") + "    Ctrl+K")
         self.search_button.setProperty("iconName", "search")
@@ -186,11 +188,12 @@ class LayoutMixin:
         row.addWidget(self.export_button)
         return bar
 
-    @staticmethod
-    def _sync_undo(button: QToolButton, act: QAction) -> None:
-        button.setEnabled(act.isEnabled())
-        button.setToolTip(f"{act.text()} ({act.shortcut().toString()})")
-        button.setAccessibleName(act.text())
+    def _sync_undo(self, *_args) -> None:
+        for button, act in ((self.undo_button, self.undo_action), (self.redo_button,
+                                                                   self.redo_action)):
+            button.setEnabled(act.isEnabled())
+            button.setToolTip(f"{act.text()} ({act.shortcut().toString()})")
+            button.setAccessibleName(act.text())
 
     # ----- the files
 
@@ -295,7 +298,6 @@ class LayoutMixin:
 
     def _build_rail(self) -> QWidget:
         rail = self.rail = QWidget()
-        rail.setFixedWidth(RAIL_WIDTH)
         column = QVBoxLayout(rail)
         column.setContentsMargins(6, 4, 8, 8)
         column.setSpacing(4)
@@ -305,6 +307,10 @@ class LayoutMixin:
             button.clicked.connect(lambda on, key=key: self.show_tool(key if on else ""))
             column.addWidget(button)
         column.addStretch(1)
+        font = QFont(self.font())
+        font.setPointSizeF(9)
+        widest = max(QFontMetrics(font).horizontalAdvance(tr(name)) for _, _, name, _ in TOOLS)
+        rail.setFixedWidth(max(RAIL_WIDTH, widest + 30))
         return rail
 
     def show_tool(self, tool: str) -> None:
@@ -317,6 +323,7 @@ class LayoutMixin:
             self._show_microphones()
         self.inspector.show_tool("" if tool == "shape" else tool)
         self.panel.setVisible(tool not in ("", "shape"))
+        self.view.show_hide_frames(tool == "picture")
         self._fit_width()
 
     def _fit_width(self) -> None:
@@ -645,7 +652,8 @@ class LayoutMixin:
                 continue
             tint = icons.theme.colors()[tone] if tone else None
             if button.text():
-                button.setIcon(icons.beside_text(name, tint))
+                rtl = button.layoutDirection() == Qt.LayoutDirection.RightToLeft
+                button.setIcon(icons.beside_text(name, tint, rtl))
                 button.setIconSize(QSize(24, 18))
             else:
                 button.setIcon(icons.icon(name, tint))

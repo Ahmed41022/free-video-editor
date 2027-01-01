@@ -176,10 +176,14 @@ def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
     return result
 
 
-def beside_text(name: str, color: str | None = None, size: int = 18, gap: int = 6) -> QIcon:
-    """`name` with some room between it and the words next to it."""
+def beside_text(
+        name: str, color: str | None = None, rtl: bool | None = None, size: int = 18,
+        gap: int = 6) -> QIcon:
+    """`name` with some room between it and the words next to it. `rtl` is the direction of the
+    button, when that isn't the app's."""
     picture, result = icon(name, color, size), QIcon()
-    rtl = QApplication.layoutDirection() == Qt.LayoutDirection.RightToLeft
+    if rtl is None:
+        rtl = QApplication.layoutDirection() == Qt.LayoutDirection.RightToLeft
     for scale in (1, 2):
         pixmap = QPixmap((size + gap) * scale, size * scale)
         pixmap.fill(Qt.GlobalColor.transparent)

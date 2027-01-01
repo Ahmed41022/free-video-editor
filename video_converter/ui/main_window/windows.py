@@ -355,7 +355,8 @@ class WindowsMixin:
             text, icon = tr("Exporting is paused"), "pause"
         elif running or waiting:
             remaining = [t for j in running if (t := j.remaining_seconds()) is not None]
-            text = tr("Exporting {n} of {total}", n=min(over + 1, len(jobs)), total=len(jobs))
+            text = tr("Exporting") if len(jobs) == 1 else tr(
+                "Exporting {n} of {total}", n=min(over + 1, len(jobs)), total=len(jobs))
             if remaining and not waiting:
                 text = join_parts([text, tr("{time} left", time=format_time(max(remaining)))])
             elif running:

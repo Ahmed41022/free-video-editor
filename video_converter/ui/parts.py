@@ -7,8 +7,8 @@ from typing import Optional
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QSizePolicy, QStatusBar, QToolButton,
-    QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QSizePolicy, QStatusBar,
+    QToolButton, QWidget,
 )
 
 from . import icons, theme
@@ -149,10 +149,11 @@ class Messages(QStatusBar):
     """The window's messages. They come up over the picture and go away by themselves, so no strip
     of the window is kept for them. (A status bar is what the rest of the window talks to.)"""
 
-    def __init__(self, over: QWidget):
+    def __init__(self, over: QWidget, picture: QWidget):
+        """Shown in the window `over`, at the foot of its `picture`, where nothing is covered."""
         super().__init__()
         self.hide()
-        self.over = over
+        self.over, self.picture = over, picture
         self.toast = QLabel(over)
         self.toast.setObjectName("toast")
         self.toast.setWordWrap(True)
@@ -184,12 +185,28 @@ class Messages(QStatusBar):
         self.toast.setFixedWidth(width)
         height = self.toast.heightForWidth(width)
         self.toast.setFixedHeight(max(height, metrics.height() + 20))
-        self.toast.move((self.over.width() - width) // 2, 62)  # under the top bar
+        if self.picture.isVisible():
+            foot = self.picture.mapTo(self.over, self.picture.rect().bottomLeft())
+            x, y = foot.x() + (self.picture.width() - width) // 2, foot.y()
+        else:
+            x, y = (self.over.width() - width) // 2, self.over.height()
+        x = min(max(x, 8), max(self.over.width() - width - 8, 8))
+        self.toast.move(x, y - self.toast.height() - 14)
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.over and event.type() == QEvent.Type.Resize and self.toast.isVisible():
             self._place()
         return False
+
+
+def lead(label: QLabel) -> QLabel:
+    """Line the label up with the side its language starts on, also when its words are in Latin
+    letters (which Qt would put on the left)."""
+    if QApplication.layoutDirection() == Qt.LayoutDirection.RightToLeft:
+        label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
+            | Qt.AlignmentFlag.AlignVCenter)
+    return label
 
 
 def faint(text: str = "", wrap: bool = True) -> QLabel:

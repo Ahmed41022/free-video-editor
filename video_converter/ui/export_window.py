@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from ..destinations import BY_KEY, DESTINATIONS, Destination
 from ..i18n import tr
 from . import icons, theme
-from .parts import faint, rule, segments
+from .parts import faint, lead, rule, segments
 
 
 class Card(QPushButton):
@@ -36,8 +36,8 @@ class Card(QPushButton):
         self.name = QLabel(name)
         self.name.setObjectName("cardTitle")
         self.hint = faint(hint)
-        words.addWidget(self.name)
-        words.addWidget(self.hint)
+        words.addWidget(lead(self.name))
+        words.addWidget(lead(self.hint))
         row.addLayout(words, 1)
         for label in (self.picture, self.name, self.hint):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -71,7 +71,7 @@ class ExportWindow(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("Export"))
         self.setModal(True)
-        self.resize(820, 620)
+        self.resize(820, 500)
         self._options = options
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -187,6 +187,9 @@ class ExportWindow(QDialog):
 
     def _show_options(self, on: bool) -> None:
         self.options_holder.setVisible(on)
+        if on and self.height() < 680:
+            room = self.parentWidget().height() if self.parentWidget() else 680
+            self.resize(self.width(), max(min(680, room), self.height()))
 
     def release(self) -> QWidget:
         """Give the options back before this window goes (they belong to the main one)."""

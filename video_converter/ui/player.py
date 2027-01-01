@@ -387,6 +387,7 @@ class VideoView(QWidget):
         self.texts: list[TextItem] = []
         self.logo = Logo()
         self.hides: list[HideArea] = []  # parts of the picture to hide
+        self.hide_frames = False  # they can be taken hold of
         self.source_time = 0.0  # the playhead on the source, which decides which of them show
         self._hide_drag: Optional[tuple[int, str, QPointF, QRectF]] = None
         self.out_size: Optional[tuple[int, int]] = None  # the export's width and height
@@ -517,7 +518,7 @@ class VideoView(QWidget):
 
     def _hide_handle_at(self, point: QPointF) -> Optional[tuple[int, str]]:
         """The hidden area at `point` and what a press there does: "move" or a corner."""
-        for n, rect in reversed(self.hide_rects()):
+        for n, rect in reversed(self.hide_rects() if self.hide_frames else []):
             if self.selected == ("hide", n):
                 for name, corner in (("tl", rect.topLeft()), ("tr", rect.topRight()),
                                      ("bl", rect.bottomLeft()), ("br", rect.bottomRight())):
@@ -576,7 +577,17 @@ class VideoView(QWidget):
                 p.drawImage(rect, small)
                 p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
+    def show_hide_frames(self, on: bool) -> None:
+        """Hidden areas can be moved while their tool is open; at other times they are only
+        hidden."""
+        self.hide_frames = on
+        if not on and self.selected and self.selected[0] == "hide":
+            self.selected = None
+        self.update()
+
     def _paint_hide_frames(self, p: QPainter) -> None:
+        if not self.hide_frames:
+            return
         for n, rect in self.hide_rects():
             chosen = self.selected == ("hide", n)
             p.setBrush(Qt.BrushStyle.NoBrush)
