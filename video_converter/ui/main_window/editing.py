@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
 
 from ...core import format_time
@@ -297,7 +297,10 @@ class EditingMixin:
         self.push_settings(new, tr("Hide something"))
         self.show_tool("picture")
         self._show_hide(len(new.edit.hides) - 1)
-        self.inspector.ensureWidgetVisible(self.inspector.hides, 0, 40)
+        # once the panel has been laid out with the new area in it
+        QTimer.singleShot(
+            0, self, lambda: self.inspector.ensureWidgetVisible(
+                (self.inspector.hides.rows or [self.inspector.hides])[-1], 0, 40))
         self.statusBar().showMessage(
             tr("Drag the box over what should be hidden, and its corners to change its size."),
             6000)

@@ -83,7 +83,14 @@ class Section(QFrame):
         self.grid.setColumnStretch(1, 1)
         outer.addWidget(self.body)
         self.body.setVisible(expanded)
-        self.fixed = False  # always open: the heading is only a heading
+        self.fixed = False
+
+    def fix(self) -> None:
+        """Always open: the heading is only a heading."""
+        self.fixed = True
+        self.header.setArrowType(Qt.ArrowType.NoArrow)
+        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.header.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     @staticmethod
     def _arrow(expanded: bool) -> Qt.ArrowType:

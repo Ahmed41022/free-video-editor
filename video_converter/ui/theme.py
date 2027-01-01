@@ -127,6 +127,8 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QPushButton#primary:hover {{ background: {c['accent_hover']}; }}
         QPushButton#primary:focus {{ border-color: {c['focus']}; }}
         QPushButton#primary:disabled {{ background: {c['raised']}; color: {c['faint']}; }}
+        QPushButton#search {{ background: {c['panel']}; color: {c['muted']}; }}
+        QPushButton#search:hover {{ background: {c['hover']}; }}
         QPushButton#quiet {{ background: transparent; }}
         QPushButton#quiet:hover {{ background: {c['hover']}; }}
         QPushButton#danger {{ background: transparent; color: {c['danger']}; }}
@@ -134,7 +136,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QPushButton#danger:disabled {{ color: {c['faint']}; background: transparent; }}
         QPushButton#status {{ background: {c['tint']}; color: {c['tint_text']}; }}
         QPushButton#chip {{ padding: 4px 8px; }}
-        QPushButton#pill {{ border-radius: 20px; padding: 9px 16px; }}
+        QPushButton#pill {{ border-radius: 18px; padding: 9px 16px; }}
         QPushButton#link {{ background: transparent; color: {c['tint_text']}; padding: 4px 6px; }}
         QPushButton#link:hover {{ text-decoration: underline; }}
         QPushButton#card, QFrame#card {{ background: {c['raised']}; border-radius: 12px;
@@ -151,12 +153,13 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QToolButton::menu-indicator {{ image: none; }}
         QToolButton#tool {{ border-radius: 12px; padding: 8px 2px; color: {c['muted']};
                             font-size: 9pt; }}
+        QToolButton#tool[compact="true"] {{ padding: 2px; }}
         QToolButton#tool:hover {{ color: {c['text']}; }}
         QToolButton#tool:checked {{ color: {c['tint_text']}; }}
         QToolButton#play {{ background: {c['text']}; border-radius: 22px; }}
         QToolButton#play:hover {{ background: {c['muted']}; }}
         QToolButton#play:disabled {{ background: {c['raised']}; }}
-        QToolButton#sectionHeader {{ font-weight: 600; padding: 6px 2px; text-align: left; }}
+        QToolButton#sectionHeader {{ font-weight: 600; padding: 6px 0; text-align: left; }}
         QToolButton#sectionHeader:hover, QToolButton#sectionHeader:checked {{
             background: transparent; color: {c['text']}; }}
 
@@ -245,7 +248,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QLabel#notice {{ background: {c['tint']}; color: {c['tint_text']}; border-radius: 8px;
                          padding: 7px 10px; }}
         QLabel#toast {{ background: {c['text']}; color: {c['window']}; border-radius: 10px;
-                        padding: 9px 16px; }}
+                        border: 1px solid {c['muted']}; padding: 8px 15px; }}
         QFrame#panel, QWidget#panel {{ background: {c['panel']}; }}
         QFrame#section {{ background: transparent; border: none; }}
         QFrame#floating {{ background: {c['panel']}; border: 1px solid {c['border']};

@@ -60,6 +60,7 @@ class HomeMixin:
         self.stack.setCurrentWidget(page)
         self._apply_mode()
         self._update_title()
+        page.setFocus()
 
     def refresh_home(self) -> None:
         page = self._ensure_home()
@@ -85,6 +86,7 @@ class HomeMixin:
             self.stack.setCurrentWidget(self.main_split)
             self._apply_mode()
             self._update_title()
+            self.media_list.setFocus()
 
     def _apply_mode(self) -> None:
         """Show what the page being shown needs: the start page has no undo, name or Export."""

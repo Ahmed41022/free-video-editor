@@ -7,7 +7,8 @@ import threading
 from PySide6.QtGui import QImage
 
 from ...core import format_time
-from ...i18n import tr
+from ...i18n import join_parts, tr
+from ...timing import output_duration
 from ...video import render_frame
 from .. import icons, theme
 
@@ -26,9 +27,20 @@ class PlaybackMixin:
         if self.current is not None and self.current.settings.edit.texts:
             self.view.set_overlay_time(self._overlay_time(self.current))
         duration = self.current.info.duration if self.current and self.current.info else None
-        self.time_label.setText(f"{format_time(seconds)} / {format_time(duration or 0)}")
+        self._show_time(seconds, duration or 0.0)
         if self.compare_button.isChecked() and not self.player.playing:
             self._after_timer.start()
+
+    def _show_time(self, seconds: float, duration: float) -> None:
+        """Where the playhead is, and how long the result will be when that is different."""
+        text = f"{format_time(seconds)} / {format_time(duration)}"
+        item = self.current
+        if item is not None and item.info is not None and item.info.duration:
+            edit = item.settings.edit
+            result = output_duration(edit.segments(item.info.duration), edit.speed) or 0.0
+            if abs(result - duration) > 0.05 and self.width() >= 1100:
+                text = join_parts([text, tr("{time} exported", time=format_time(result))])
+        self.time_label.setText(text)
 
     def _on_duration(self, seconds: float) -> None:
         if self.whole:

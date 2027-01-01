@@ -454,6 +454,11 @@ class VideoView(QWidget):
                     QSizeF(*self.out_size), bounds)  # the picture sits inside the output frame
         return fit_rect(size, bounds)
 
+    @property
+    def cropping(self) -> bool:
+        """Whether anything is cut off at the sides: the whole picture needs no frame."""
+        return bool(self.crop) and (self.crop[2] < self.crop[0] or self.crop[3] < self.crop[1])
+
     def crop_rect(self) -> Optional[QRectF]:
         if not self.crop:
             return None
@@ -747,7 +752,7 @@ class VideoView(QWidget):
 
     def _handle_at(self, point: QPointF) -> Optional[str]:
         rect = self.crop_rect()
-        if rect is None or self.show_after:
+        if rect is None or self.show_after or not self.cropping:
             return None
         for name, corner in (("tl", rect.topLeft()), ("tr", rect.topRight()),
                              ("bl", rect.bottomLeft()), ("br", rect.bottomRight())):
@@ -896,7 +901,7 @@ class VideoView(QWidget):
         p.drawImage(frame, image)
         self._paint_hides(p, image, frame)
 
-        rect = self.crop_rect()
+        rect = self.crop_rect() if self.cropping else None
         if rect is not None:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             shade = QColor(0, 0, 0, 140)

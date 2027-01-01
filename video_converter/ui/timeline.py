@@ -62,6 +62,12 @@ def ruler_label_left(
     return max(min(x + gap, widget_width - edge - text_width), 0.0)
 
 
+def ruler_text(t: float, step: float) -> str:
+    """"0:05", or "0:05.5" when the ruler counts in parts of a second."""
+    text = format_time(t)
+    return text if step < 1 else text.rsplit(".", 1)[0]
+
+
 def tick_step(duration: float, width: float, min_gap_px: float = 70) -> float:
     """A readable ruler step (1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10 min…) for the visible width."""
     if duration <= 0 or width <= 0:
@@ -339,10 +345,11 @@ class Timeline(QWidget):
         return max(self.width() - 2 * MARGIN, 1)
 
     def _heights(self) -> tuple[float, float]:
-        """The height of the pictures and of the sound."""
-        room = min(
-            self.height() - RULER_H - 3 * (LANE_H + 2) - SCROLL_H - 4, 130) - THUMBS_H - WAVE_H
-        room = max(room, 0)
+        """The height of the pictures and of the sound: they share what the thin tracks and the
+        scroll bar leave."""
+        lanes = sum(bool(x) for x in (self.text_spans, self.hide_spans, self.voice_spans))
+        below = lanes * (LANE_H + 2) + 6 + (SCROLL_H if not self.scroll.isHidden() else 0)
+        room = max(min(self.height() - RULER_H - below, 190) - THUMBS_H - WAVE_H, 0)
         return THUMBS_H + room * 0.62, WAVE_H + room * 0.38
 
     def _x(self, t: float) -> float:
@@ -570,7 +577,7 @@ class Timeline(QWidget):
             x = self._x(t)
             if x >= self.track_left - 1:
                 p.drawLine(QPointF(x, RULER_H - 5), QPointF(x, RULER_H - 2))
-                label = format_time(t)
+                label = ruler_text(t, step)
                 label_left = ruler_label_left(x, metrics.horizontalAdvance(label), self.width())
                 p.drawText(
                     QRectF(label_left, 0, 80, RULER_H - 4),

@@ -37,8 +37,6 @@ FIT_MODES = {
     "bars": N_("Fit inside, black bars"),
 }
 
-ROTATIONS = {"None": 0, "90Â° clockwise": 90, "180Â°": 180, "90Â° counter-clockwise": 270}
-
 # "Up to 1080p" is stored as minus 1080: a size that is a limit, not a target.
 UP_TO_1080 = -1080
 

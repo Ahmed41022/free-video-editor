@@ -184,7 +184,7 @@ class Messages(QStatusBar):
         self.toast.setFixedWidth(width)
         height = self.toast.heightForWidth(width)
         self.toast.setFixedHeight(max(height, metrics.height() + 20))
-        self.toast.move((self.over.width() - width) // 2, 16)
+        self.toast.move((self.over.width() - width) // 2, 62)  # under the top bar
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.over and event.type() == QEvent.Type.Resize and self.toast.isVisible():

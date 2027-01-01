@@ -21,7 +21,7 @@ from ...timing import FADE_MAX, SPEED_MAX, SPEED_MIN
 from ...video import ADJUSTMENTS, FIT_MODES, FRAME_RATES, LOOKS, RESOLUTIONS, VIDEO_QUALITY
 from ..captions_panel import CaptionsPanel
 from .choices import (
-    ADJUST_LABELS, FIT_DATA, FIT_LABEL, LOOK_CHIPS, NOISE_LABELS, SHAPES, SHAPE_HINTS,
+    ADJUST_LABELS, FIT_DATA, FIT_LABEL, FIT_SHORT, LOOK_CHIPS, NOISE_LABELS, SHAPES, SHAPE_HINTS,
     STABILIZE_LABELS,
 )
 from .editing import EditingMixin
@@ -146,8 +146,8 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.shape_hint.hide()
 
         self.fit_box = QComboBox()
-        for key, label in FIT_MODES.items():
-            self.fit_box.addItem(tr(label), key)
+        for key in FIT_MODES:
+            self.fit_box.addItem(tr(FIT_SHORT[key]), key)
         self.fit_box.currentIndexChanged.connect(
             lambda: self._edit(
                 lambda s: setattr(s.edit, "fit", self.fit_box.currentData()), tr("Change fit")))
@@ -740,7 +740,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         for section in sections:
             section.header.setChecked(True)
             section.header.setVisible(len(sections) > 1)
-            section.fixed = True
+            section.fix()
             layout.addWidget(section)
         return page
 

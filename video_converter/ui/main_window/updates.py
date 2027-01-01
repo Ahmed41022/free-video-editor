@@ -162,7 +162,7 @@ class UpdatesMixin:
         try:
             autoupdate.start_install(self.update_ready, self.update_release, True, resume)
         except autoupdate.UpdateError as exc:
-            log.warning("The new version couldn't be installed: %s", exc)
+            log.info("The new version couldn't be installed: %s", exc)
             self._work_handed_over = False
             self.update_ready = None
             self._offer_download(self.update_release)
@@ -182,7 +182,7 @@ class UpdatesMixin:
         try:
             autoupdate.start_install(installer, self.update_release, False)
         except autoupdate.UpdateError as exc:
-            log.warning("The new version couldn't be installed: %s", exc)
+            log.info("The new version couldn't be installed: %s", exc)
 
     def _download_update(self) -> None:
         if self.update_release is not None:

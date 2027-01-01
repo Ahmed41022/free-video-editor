@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Optional
 
 from ...captions import Logo
-from ...core import format_time
 from ...i18n import isolate, tr
 from ...project import OUTPUT_VIDEO, ClipSettings
 from ...timing import output_spans_to_source, output_to_source, source_to_output
@@ -68,9 +67,7 @@ class SelectionMixin:
             self._show_settings(item)
             return
         self.timeline.setDuration(info.duration or 0.0 if info else 0.0)
-        self.time_label.setText(
-            f"{format_time(self.player.position)} / "
-            f"{format_time(info.duration or 0 if info else 0)}")
+        self._show_time(self.player.position, info.duration or 0.0 if info else 0.0)
         self.timeline.setThumbnails(item.thumbs)
         self.timeline.setWaveform(item.waveform, loading=item.loading or item.wave_loading)
         if info is not None and not info.has_video:
@@ -141,6 +138,7 @@ class SelectionMixin:
             self._voice_spans(item))
         self.player.set_segments(edit.segments(info.duration if info else None))
         self.player.set_rate(edit.speed)
+        self._show_time(self.player.position, info.duration or 0.0 if info else 0.0)
         self.compare_button.setEnabled(video_out and bool(info and info.has_video))
         if info is None or not info.has_video:
             self.view.set_crop(None, 1.0)

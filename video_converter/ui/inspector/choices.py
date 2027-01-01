@@ -8,6 +8,8 @@ from ...sound import AUDIO_DENOISE
 FIT_LABEL = N_("Fit in a file size")
 FIT_DATA = "fit"  # the Quality box's value for it (the others are x264 quality numbers)
 
+FIT_SHORT = {"crop": N_("Crop"), "blur": N_("Blurred sides"), "bars": N_("Black sides")}
+
 ADJUST_LABELS = {
     "brightness": N_("Brightness"),
     "contrast": N_("Contrast"),

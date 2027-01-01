@@ -115,7 +115,7 @@ class ShowingMixin:
             self.shape_hint.setText(
                 tr(SHAPE_HINTS[edit.aspect]) if edit.aspect in SHAPE_HINTS else "")
             self.fit_box.setCurrentIndex(max(self.fit_box.findData(edit.fit), 0))
-            self.fit_box.setEnabled(edit.aspect is not None)
+            self.fit_box.setVisible(edit.aspect is not None)
             if not self.zoom_slider.isSliderDown():
                 self.zoom_slider.setValue(int(round(edit.zoom * 100)))
             self.zoom_slider.setEnabled(edit.crops)

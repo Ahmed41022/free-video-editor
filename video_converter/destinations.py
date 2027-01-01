@@ -44,7 +44,7 @@ def _video(**changes) -> dict:
 
 DESTINATIONS = (
     Destination(
-        "phone", "phone", N_("My phone"), N_("Plays on any phone, up to 1080p"),
+        "phone", "phone", N_("My phone"), N_("Plays on any phone"),
         _video(resolution=UP_TO_1080, frame_rate=60, crf=VIDEO_QUALITY["High"])),
     Destination(
         "reels", "crop", N_("Reels, TikTok, Shorts"), N_("Vertical, 1080 × 1920"),
@@ -95,6 +95,14 @@ def wants_other_shape(
         (info.height, info.width) if edit.rotate in (90, 270) else (info.width, info.height))
     wanted = destination.shape[0] / destination.shape[1]
     return abs(width / height - wanted) > 0.02
+
+
+def suggests_shape(destination: Destination, settings: ClipSettings) -> bool:
+    """Whether its shape is suggested from the start: only for a tall one, and only when the user
+    has not chosen a shape."""
+    return (
+        destination.shape is not None and destination.shape[0] < destination.shape[1]
+        and settings.edit.aspect is None)
 
 
 def suits(destination: Destination, info: Optional[MediaInfo]) -> bool:

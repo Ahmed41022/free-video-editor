@@ -14,7 +14,7 @@ from ... import APP_NAME
 from ...i18n import N_, tr, trc
 from .. import icons
 from ..inspector import Inspector
-from ..parts import Messages, icon_button, segments, tool_button
+from ..parts import Messages, icon_button, repolish, segments, tool_button
 from ..player import VideoView
 from ..queue_panel import QueuePanel
 from ..timeline import Timeline
@@ -25,6 +25,7 @@ STRIP_WIDTH = 188  # the files
 RAIL_WIDTH = 88
 # Below this width the open tool takes the place of the files.
 NARROW = 1180
+LOW = 700  # below this height the tools sit closer together
 
 # The tools at the edge: key, picture, name, what is there.
 TOOLS = (
@@ -168,6 +169,7 @@ class LayoutMixin:
         self.search_button = QPushButton(tr("Find anything") + "    Ctrl+K")
         self.search_button.setProperty("iconName", "search")
         self.search_button.setMinimumWidth(40)
+        self.search_button.setObjectName("search")
         self.search_button.clicked.connect(self.open_search)
         row.addWidget(self.search_button)
         row.addStretch(1)
@@ -278,7 +280,7 @@ class LayoutMixin:
         column.addWidget(self.whole_bar)
         column.addWidget(self.view, 1)
         self.shape_bar = self.inspector.shape_bar
-        column.addWidget(self.shape_bar)
+        column.addWidget(self.shape_bar, 0, Qt.AlignmentFlag.AlignHCenter)
         return center
 
     def _build_panel(self) -> QWidget:
@@ -318,11 +320,26 @@ class LayoutMixin:
         self._fit_width()
 
     def _fit_width(self) -> None:
-        """In a narrow window the open panel takes the place of the files, and the search is only
-        its picture."""
+        """In a narrow window the open panel takes the place of the files, and buttons whose
+        picture says enough lose their words. In a low one the tools sit closer together."""
         narrow = self.width() < NARROW
         self.strip.setVisible(not (narrow and self.panel.isVisibleTo(self)))
         self.search_button.setText("" if narrow else tr("Find anything") + "    Ctrl+K")
+        self.search_button.setMinimumWidth(40 if narrow else 300)
+        for button, text in ((self.in_button, tr("Start here")), (self.out_button,
+                                                                  tr("End here"))):
+            button.setText("" if narrow else text)
+            button.setAccessibleName(text)
+        style = Qt.ToolButtonStyle
+        self.compare_button.setToolButtonStyle(
+            style.ToolButtonIconOnly if narrow else style.ToolButtonTextBesideIcon)
+        for button in (self.mark_speed_button, self.mark_hide_button):
+            button.setText("" if narrow else button.accessibleName())
+        compact = self.height() < LOW
+        for button in self.tool_buttons.values():
+            if bool(button.property("compact")) != compact:
+                button.setProperty("compact", compact)
+                repolish(button)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -348,6 +365,7 @@ class LayoutMixin:
             button.setObjectName(name)
             button.setProperty("iconName", icon)
             button.setToolTip(tip)
+            button.setAccessibleName(text)
             button.clicked.connect(slot)
             left.addWidget(button)
             return button
@@ -389,7 +407,7 @@ class LayoutMixin:
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(2)
         self.mark_label = QLabel()
-        self.mark_label.setObjectName("notice")
+        self.mark_label.setObjectName("heading")
         left.addWidget(self.mark_label)
         self.mark_cut_button = word(
             "scissors", tr("Cut out"), tr("Cut out the marked part (X)"), self.cut_out, "danger")
@@ -624,6 +642,11 @@ class LayoutMixin:
             }.get(button.objectName())
             if button.objectName() == "tool":
                 button.setIcon(icons.two_tone(name, "muted", "tint_text"))
+                continue
+            tint = icons.theme.colors()[tone] if tone else None
+            if button.text():
+                button.setIcon(icons.beside_text(name, tint))
+                button.setIconSize(QSize(24, 18))
             else:
-                button.setIcon(icons.icon(name, icons.theme.colors()[tone] if tone else None))
+                button.setIcon(icons.icon(name, tint))
         self.theme_action.setIcon(icons.icon("sun" if self.theme_mode == "dark" else "moon"))

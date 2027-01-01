@@ -7,7 +7,7 @@ from typing import Optional
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..destinations import BY_KEY, DESTINATIONS, Destination
@@ -41,6 +41,7 @@ class Card(QPushButton):
         row.addLayout(words, 1)
         for label in (self.picture, self.name, self.hint):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         self.toggled.connect(lambda _on: self.draw())
         self.draw()
 
@@ -115,6 +116,7 @@ class ExportWindow(QDialog):
             grid.addWidget(card, n // 3, n % 3)
         for n in range(3):
             grid.setColumnStretch(n, 1)
+            grid.setRowStretch(n, 1)
         column.addLayout(grid)
         self.cards_group.buttonClicked.connect(lambda _card: self.changed.emit())
         self.own_row = QHBoxLayout()  # the user's own destinations

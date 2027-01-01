@@ -108,7 +108,8 @@ class WindowsMixin:
         if chosen is not None:
             if self._plan_key != chosen.key:
                 window.shape_box.blockSignals(True)
-                window.shape_box.setChecked(False)
+                window.shape_box.setChecked(
+                    destinations.suggests_shape(chosen, self.current.settings))
                 window.shape_box.blockSignals(False)
                 self._plan_key = chosen.key
             shape = window.shape_box.isChecked()
@@ -155,10 +156,9 @@ class WindowsMixin:
             shape = tr("Make it {shape}", shape=isolate("{}:{}".format(*chosen.shape)))
         quick: Optional[str] = None
         if chosen is not None and chosen.key == "same" and not self.one_video:
-            quick = next(
-                (
-                    why for f in files
-                    if f.info and (why := why_not(f.settings.edit, f.info, f.path))), "")
+            reasons = [why_not(f.settings.edit, f.info, f.path) for f in files if f.info]
+            if len(files) == 1 or "" in reasons:
+                quick = next((why for why in reasons if why), "")
         joined = self.one_video and len(self.items) > 1
         window.show_state(
             self._plan_text(
@@ -223,8 +223,14 @@ class WindowsMixin:
         elif plan.output == OUTPUT_AUDIO:
             parts.append("MP3")
         elif info.has_video:
-            geometry = plan_geometry(info.width, info.height, plan.edit)
-            parts.append(isolate(f"{geometry.out_width} × {geometry.out_height}"))
+            sizes = {
+                (g.out_width, g.out_height)
+                for g in (
+                    plan_geometry(f.info.width, f.info.height, self._plan[f].edit)
+                    for f in (good[:1] if joined else good) if f.info.has_video)
+            }
+            if len(sizes) == 1:
+                parts.append(isolate("{} × {}".format(*sizes.pop())))
             if plan.edit.target_mb > 0:
                 parts.append(
                     tr("under {n:g} MB each", n=plan.edit.target_mb) if len(good) > 1

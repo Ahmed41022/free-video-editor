@@ -374,7 +374,7 @@ class CaptionsPanel(QWidget):
                 "Writes the speech down for you, in many languages. Runs on this PC, with no "
                 "internet after a one-time download of the speech model."))
         layout.addWidget(self.auto_hint)
-        self.sub_name = _muted(tr("None"), wrap=False)
+        self.sub_name = _muted(tr("No caption file"), wrap=False)
         self.sub_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.sub_choose = QPushButton(tr("Choose…"))
         self.sub_choose.setToolTip(
@@ -458,7 +458,7 @@ class CaptionsPanel(QWidget):
             _muted(
                 tr(
                     "Subtitles are timed for the original video; cuts and speed changes are taken "
-                    "into account. The preview shows them under Before / after.")))
+                    "into account. You see them in the picture when you press Result.")))
 
         for combo in self.findChildren(QComboBox):
             combo.setSizeAdjustPolicy(
@@ -561,7 +561,7 @@ class CaptionsPanel(QWidget):
     def _show_subtitles(self) -> None:
         sub = self.edit.subtitles if self.edit else None
         has = bool(sub and sub.file)
-        self.sub_name.setText(_short(Path(sub.file).name) if has else tr("None"))
+        self.sub_name.setText(_short(Path(sub.file).name) if has else tr("No caption file"))
         self.sub_name.setToolTip(sub.file if has else "")
         self.sub_remove.setEnabled(has)
         self.sub_options.setVisible(has)

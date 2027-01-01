@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtCore import QByteArray, QRectF, Qt, QSize
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
@@ -176,10 +176,26 @@ def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
     return result
 
 
+def beside_text(name: str, color: str | None = None, size: int = 18, gap: int = 6) -> QIcon:
+    """`name` with some room between it and the words next to it."""
+    picture, result = icon(name, color, size), QIcon()
+    rtl = QApplication.layoutDirection() == Qt.LayoutDirection.RightToLeft
+    for scale in (1, 2):
+        pixmap = QPixmap((size + gap) * scale, size * scale)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.drawPixmap(gap * scale if rtl else 0, 0, picture.pixmap(QSize(size, size), scale))
+        painter.end()
+        pixmap.setDevicePixelRatio(scale)
+        result.addPixmap(pixmap)
+    return result
+
+
 def two_tone(name: str, color: str, chosen: str, size: int = 22) -> QIcon:
     """`name` in the theme's color `color`, and in `chosen` while its button is down."""
     c = theme.colors()
     result = icon(name, c[color], size)
-    for pixmap in (icon(name, c[chosen], size).pixmap(size, size), ):
+    for scale in (1, 2):
+        pixmap = icon(name, c[chosen], size).pixmap(QSize(size, size), scale)
         result.addPixmap(pixmap, QIcon.Mode.Normal, QIcon.State.On)
     return result
