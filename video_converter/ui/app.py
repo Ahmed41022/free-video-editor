@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .. import APP_NAME, diagnostics, i18n, tempclean
+from .. import APP_NAME, autoupdate, diagnostics, i18n, tempclean
 from ..core import find_ffmpeg
 from ..decoding import force_software_decoding
 from ..i18n import tr
@@ -136,6 +136,7 @@ def main(paths: Optional[list[str]] = None) -> int:
     instance = single_instance.claim([Path(p) for p in paths or []])
     if instance is None:
         return 0
+    autoupdate.say_running()  # an installer waits until this copy has gone
     choose_language(QSettings("VideoConverter", "Video Converter"), app)
     if _icon_path().is_file():
         app.setWindowIcon(QIcon(str(_icon_path())))

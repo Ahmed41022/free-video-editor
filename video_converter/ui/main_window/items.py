@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QWidget,
@@ -21,10 +21,17 @@ from .. import icons, theme
 _item_numbers = itertools.count(1)
 
 
+def new_settings() -> ClipSettings:
+    """A file starts as it is: its own shape, until the user chooses another."""
+    settings = ClipSettings()
+    settings.edit.aspect = None
+    return settings
+
+
 @dataclass(eq=False)
 class MediaItem:
     path: Path
-    settings: ClipSettings = field(default_factory=ClipSettings)
+    settings: ClipSettings = field(default_factory=new_settings)
     info: Optional[MediaInfo] = None
     thumbs: list[QPixmap] = field(default_factory=list)
     waveform: list[float] = field(default_factory=list)
@@ -176,6 +183,8 @@ class MediaList(QListWidget):
     """The list of files. Dragging an item reorders the list (the order of a joined export);
     files dragged in from outside are left to the window."""
 
+    transitionRequested = Signal(object, QPoint)  # the file whose start was pressed, where
+
     def __init__(
             self, item_of: Callable[[Optional[QListWidgetItem]],
                                     Optional[MediaItem]] = lambda _item: None,
@@ -205,6 +214,50 @@ class MediaList(QListWidget):
         if not self.numbered or item.list_item is None:
             return 0
         return self.row(item.list_item) + 1
+
+    def transition_place(self, row: int) -> QRect:
+        """Where the mark for how clip `row` follows the one before it is: between the two."""
+        if not self.numbered or row < 1:
+            return QRect()
+        area = self.visualItemRect(self.item(row))
+        return QRect(area.center().x() - 12, area.top() - 4, 24, 24)
+
+    def mousePressEvent(self, event) -> None:
+        for row in range(1, self.count()) if self.numbered else ():
+            if self.transition_place(row).contains(event.position().toPoint()):
+                item = self.item_of(self.item(row))
+                if item is not None:
+                    self.transitionRequested.emit(item, event.globalPosition().toPoint())
+                    return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self.numbered:
+            return
+        c, p = theme.colors(), QPainter(self.viewport())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for row in range(1, self.count()):
+            item, place = self.item_of(self.item(row)), QRectF(self.transition_place(row))
+            if item is None or not place.intersects(QRectF(self.viewport().rect())):
+                continue
+            used = item.settings.edit.transition != "none"
+            p.setPen(QPen(QColor(c["window"]), 2))
+            p.setBrush(QColor(c["accent" if used else "pressed"]))
+            m = place.center()
+            p.drawPolygon(
+                [
+                    QPointF(m.x(),
+                            m.y() - 9),
+                    QPointF(m.x() + 9, m.y()),
+                    QPointF(m.x(),
+                            m.y() + 9),
+                    QPointF(m.x() - 9, m.y())
+                ])
+            if not used:
+                p.setPen(QPen(QColor(c["text"]), 1.6))
+                p.drawLine(QPointF(m.x() - 3, m.y()), QPointF(m.x() + 3, m.y()))
+                p.drawLine(QPointF(m.x(), m.y() - 3), QPointF(m.x(), m.y() + 3))
 
     def dragEnterEvent(self, event) -> None:
         if event.source() is self:

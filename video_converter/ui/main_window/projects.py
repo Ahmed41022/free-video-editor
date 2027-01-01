@@ -17,7 +17,7 @@ from ...i18n import isolate, tr
 from ...project import ClipSettings
 from ...projects import (
     DuplicateName, FileEntry, InvalidName, ProjectData, ProjectError, ProjectStore, Recovery,
-    clean_name, default_folder, format_date_time, quit_prompt_enabled,
+    clean_name, default_folder, format_date_time,
 )
 from .items import MediaItem
 
@@ -52,6 +52,7 @@ class ProjectsMixin:
         self._dirty = False
         self._last_save = float("-inf")
         self._suspend_dirty = False  # a project is being opened: that is not a change
+        self._keep_work = False  # it was recovered: worth keeping as it is
         self._work_handed_over = False  # a restarted copy took the work: write nothing more
         self._recovery_written = False
         self._autosave_timer = QTimer(self, singleShot=True, timeout=self._autosave)
@@ -68,7 +69,8 @@ class ProjectsMixin:
         ]
         selected = self.items.index(self.current) if self.current in self.items else -1
         return ProjectData(
-            base.id, base.name, base.created, base.saved, selected, files, base.thumbnail_of)
+            base.id, base.name, base.created, base.saved, selected, files, base.thumbnail_of,
+            self.one_video)
 
     def _write_thumbnail(self, data: ProjectData) -> None:
         """The project's picture is one of the thumbnails the first file already has: copied (not
@@ -127,6 +129,8 @@ class ProjectsMixin:
             self._recovery_written = False
             self._dirty = False
             return True
+        if self.project is None and self._worth_keeping():
+            self._keep_as_project()
         if feedback:
             self._set_save_label(tr("Saving…"))
         try:
@@ -157,23 +161,41 @@ class ProjectsMixin:
         self.save_label.setText(text)
 
     def _show_saved(self) -> None:
-        self.save_label.setText(tr("Saved"))
+        self.save_label.setText(tr("Saved on this PC") if self.project is not None else "")
         self._clear_timer.start(SAVED_SHOWN_MS)
 
     def _clear_saved(self) -> None:
         self.save_label.setText("")
 
-    def save_project(self) -> None:
-        """Ctrl+S: save the project, or (outside a project) make one."""
-        if self.at_home:
+    def say_saved(self) -> None:
+        """Ctrl+S: there is nothing to do, because work is kept by itself. Say so."""
+        if self.at_home or not self.items:
             return
-        if self.project is None:
-            if self.items:
-                self.save_as_project()
-            return
-        self.save_work_now()
+        if self.save_work_now():
+            self.statusBar().showMessage(
+                tr("Saved. Your work is kept by itself, so you never have to save."), 4000)
 
-    # ----- names
+    def _worth_keeping(self) -> bool:
+        """Files that were only opened are not kept as work: something has to be changed first."""
+        return bool(
+            self.items) and (self._keep_work or self.undo_stack.count() > 0 or self.one_video)
+
+    def _keep_as_project(self, name: str = "") -> bool:
+        """Keep the open work from here on, under the name of its first file."""
+        base = name or self.items[0].path.stem.strip()[:70] or tr("My video")
+        for attempt in (base, tr("My video")):
+            try:
+                self.project = self.projects.create(
+                    name if name == attempt else self.projects.suggest_name(attempt))
+                break
+            except (ProjectError, OSError) as exc:
+                log.info("Couldn't keep the work as “%s”: %s", attempt, exc)
+        else:
+            return False  # the recovery copy is still written
+        self.projects.remove_recovery(self.session)
+        self._recovery_written = False
+        self._update_title()
+        return True
 
     def _ask_name(self, title: str, default: str, exclude: Optional[str] = None) -> Optional[str]:
         """Ask for a project name until it is usable (not empty, not another project's name, in
@@ -201,46 +223,15 @@ class ProjectsMixin:
 
     # ----- making, opening, renaming, deleting
 
-    def save_as_project(self) -> bool:
-        """Make a project of the files that are open (they are not in one yet)."""
-        base = self.items[0].path.stem if self.items else tr("My project")
-        name = self._ask_name(tr("Save as a project"), self.projects.suggest_name(base))
-        if name is None:
-            return False
-        try:
-            data = self.projects.create(name)
-        except DuplicateName:  # another copy of the app made one with this name meanwhile
-            QMessageBox.warning(self, APP_NAME, tr("That name was just taken. Try another."))
-            return False
-        except (ProjectError, OSError) as exc:
-            self._warn_not_saved(exc)
-            return False
-        self.project = data
-        if not self.save_work_now():
-            self.project = None
-            self.projects.delete(data.id)
-            return False
-        self.projects.remove_recovery(self.session)
-        self._recovery_written = False
-        self._update_title()
-        return True
-
     def _warn_not_saved(self, exc: Exception) -> None:
         QMessageBox.warning(
             self, APP_NAME,
             tr("Couldn't save your work: {reason}", reason=getattr(exc, "strerror", None) or exc))
 
-    def new_project(self) -> None:
-        # Ask for the name first: giving up on it must leave the open work exactly as it is.
-        name = self._ask_name(tr("New project"), self.projects.suggest_name(tr("My project")))
-        if name is None or not self._leave_work():
-            return
-        try:
-            data = self.projects.create(name)
-        except (ProjectError, OSError) as exc:
-            self._warn_not_saved(exc)
-            return
-        self._open_data(data)
+    def new_work(self) -> None:
+        """Put away what is open and start with an empty window."""
+        if self._leave_work():
+            self.show_home()
 
     def open_project(self, ident: str) -> None:
         if self.project is not None and self.project.id == ident:
@@ -271,14 +262,15 @@ class ProjectsMixin:
                 item.restored = True
                 self._add_item(item)
             self.show_editor()
-            self.inspector.reset_sections()
             if self.items:
                 row = data.selected if 0 <= data.selected < len(self.items) else 0
                 self.media_list.setCurrentRow(row)
             self._update_title()
             self._update_list_actions()
+            self.set_one_video(data.one_video and len(self.items) > 1)
         finally:
             self._suspend_dirty = False
+        self._keep_work = not project
         self._dirty = False
         self.save_label.setText("")
         self.statusBar().showMessage(
@@ -298,12 +290,19 @@ class ProjectsMixin:
             self._remove_folder(self._thumb_folder(item))
         self.undo_stack.clear()
         self.project = None
+        self._keep_work = False
+        self.set_one_video(False)
         self._autosave_timer.stop()
         self._dirty = False
 
     def rename_project(self, ident: Optional[str] = None) -> None:
         ident = ident or (self.project.id if self.project else None)
         if ident is None:
+            if self.items:  # not kept yet: giving it a name is a reason to
+                base = self.projects.suggest_name(self.items[0].path.stem[:70])
+                name = self._ask_name(tr("Name this work"), base)
+                if name is not None and self._keep_as_project(name):
+                    self.save_work_now()
             return
         current = next((i.name for i in self.projects.list() if i.id == ident), "")
         name = self._ask_name(tr("Rename the project"), current, exclude=ident)
@@ -342,54 +341,25 @@ class ProjectsMixin:
     # ----- leaving work, quitting
 
     def _leave_work(self) -> bool:
-        """Close what is open before something else is opened: a project is saved, work outside
-        a project asks first. False if the person cancelled."""
-        if self.project is not None:
-            if not self.save_work_now(feedback=False):
-                return False
-        elif self.items and not self._decide_unsaved():
+        """Put away what is open before something else is opened: it is saved first. False if that
+        didn't work and the person wants to stay."""
+        if self.items and not self.save_work_now(feedback=False) and not self._leave_unsaved():
             return False
+        self.projects.remove_recovery(self.session)
+        self._recovery_written = False
         self._clear_work()
         return True
 
-    def _decide_unsaved(self) -> bool:
-        """Files are open outside a project: Save as a project, Discard, or Cancel. True if it
-        is settled (saved or thrown away); closing the box means Cancel."""
-        box = QMessageBox(
-            QMessageBox.Icon.Question, APP_NAME, tr("Save this work as a project?"), parent=self)
-        box.setInformativeText(
-            tr(
-                "These files are open without a project, so your editing would be lost. "
-                "Save it as a project to carry on later, or discard it."))
-        save = box.addButton(tr("Save as a project…"), QMessageBox.ButtonRole.AcceptRole)
-        discard = box.addButton(tr("Discard"), QMessageBox.ButtonRole.DestructiveRole)
-        cancel = box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(save)
-        box.setEscapeButton(cancel)
-        box.exec()
-        clicked = box.clickedButton()
-        box.deleteLater()
-        if clicked is save:
-            return self.save_as_project()
-        if clicked is discard:
-            self.projects.remove_recovery(self.session)
-            self._recovery_written = False
-            self._dirty = False
-            return True
-        return False
+    def _leave_unsaved(self) -> bool:
+        answer = QMessageBox.question(
+            self, tr("Couldn't save"),
+            tr("Your last changes couldn't be saved. Leave without them?"))
+        return answer == QMessageBox.StandardButton.Yes
 
     def _finish_work(self) -> bool:
-        """The window is closing: save the project, or settle the work outside one. False keeps
-        the window open."""
+        """The window is closing: save the work. False keeps the window open."""
         self._autosave_timer.stop()
-        if self.project is not None:
-            if self.save_work_now(feedback=False):
-                return True
-            answer = QMessageBox.question(
-                self, tr("Couldn't save"),
-                tr("Your project couldn't be saved. Quit without saving it?"))
-            return answer == QMessageBox.StandardButton.Yes
-        if self.items and quit_prompt_enabled() and not self._decide_unsaved():
+        if self.items and not self.save_work_now(feedback=False) and not self._leave_unsaved():
             return False
         self.projects.remove_recovery(self.session)  # a clean exit leaves nothing to recover
         self._recovery_written = False

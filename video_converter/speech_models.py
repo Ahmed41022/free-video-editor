@@ -473,6 +473,13 @@ def _download_model(
     return target
 
 
+def delete_model(model: SpeechModel, root: Optional[Path] = None) -> None:
+    """Delete `model` from this PC (it is downloaded again when it is needed)."""
+    folder = model_path(model, root)
+    if folder.is_dir():
+        shutil.rmtree(folder)
+
+
 def models_status(root: Optional[Path] = None) -> Iterator[tuple[SpeechModel, bool]]:
     """Each model with whether it is already downloaded."""
     for model in MODELS.values():

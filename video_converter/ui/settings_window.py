@@ -114,6 +114,9 @@ class SettingsWindow(QDialog):
         self._add(page, holder, hint)
         return name, press
 
+    def note(self, page: str, text: str) -> None:
+        self.columns[page].addWidget(faint(text))
+
     def _add(self, page: str, widget: QWidget, hint: str) -> None:
         column = self.columns[page]
         if column.count():

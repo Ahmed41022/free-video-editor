@@ -121,6 +121,7 @@ class ProjectData:
     selected: int = -1
     files: list[FileEntry] = field(default_factory=list)
     thumbnail_of: str = ""  # the file the thumbnail picture came from
+    one_video: bool = False  # the files are one video, in this order
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -138,6 +139,8 @@ class ProjectData:
             self.selected,
             "thumbnail_of":
             self.thumbnail_of,
+            "one_video":
+            self.one_video,
             "files": [
                 {
                     "path": f.path,
@@ -171,7 +174,7 @@ class ProjectData:
             name=name if isinstance(name, str) else "", created=_text(data.get("created")),
             saved=_text(data.get("saved")), selected=selected
             if isinstance(selected, int) and not isinstance(selected, bool) else -1, files=files,
-            thumbnail_of=_text(data.get("thumbnail_of")))
+            thumbnail_of=_text(data.get("thumbnail_of")), one_video=data.get("one_video") is True)
 
 
 def _text(value: Any) -> str:

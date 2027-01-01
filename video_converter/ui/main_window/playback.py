@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage
 from ...core import format_time
 from ...i18n import tr
 from ...video import render_frame
-from .. import icons
+from .. import icons, theme
 
 
 class PlaybackMixin:
@@ -17,6 +17,12 @@ class PlaybackMixin:
 
     def _on_position(self, seconds: float) -> None:
         self.timeline.setPosition(seconds)
+        self._play_voices()
+        if self.whole:
+            self.time_label.setText(
+                f"{format_time(seconds)} / {format_time(self.timeline.duration)}")
+            return
+        self.view.set_source_time(seconds)
         if self.current is not None and self.current.settings.edit.texts:
             self.view.set_overlay_time(self._overlay_time(self.current))
         duration = self.current.info.duration if self.current and self.current.info else None
@@ -25,11 +31,16 @@ class PlaybackMixin:
             self._after_timer.start()
 
     def _on_duration(self, seconds: float) -> None:
+        if self.whole:
+            return
         if self.current and (self.current.info is None or not self.current.info.duration):
             self.timeline.setDuration(seconds)
 
     def _on_playing(self, playing: bool) -> None:
-        self.play_button.setIcon(icons.icon("pause" if playing else "play"))
+        self.play_button.setIcon(
+            icons.icon("pause" if playing else "play",
+                       theme.colors()["window"]))
+        self._play_voices()
         if playing and self.compare_button.isChecked():
             self.compare_button.setChecked(False)
             self._compare_toggled(False)
@@ -90,4 +101,4 @@ class PlaybackMixin:
         if isinstance(result, QImage) and not result.isNull():
             self.view.set_after(result, True)
         else:
-            self.statusBar().showMessage(tr("Couldn't render the preview."), 4000)
+            self.statusBar().showMessage(tr("Couldn't make the picture."), 4000)

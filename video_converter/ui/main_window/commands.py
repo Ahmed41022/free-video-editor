@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 
 from PySide6.QtGui import QUndoCommand
 
@@ -23,10 +23,13 @@ class SettingsCommand(QUndoCommand):
 
     def __init__(
             self, window: "MainWindow", item: MediaItem, before: ClipSettings, after: ClipSettings,
-            label: str, mergeable: bool, reveal: bool = True):
+            label: str, mergeable: bool, reveal: bool = True, others: Iterable = (),
+    ):
+        """`others` are more files that change in the same step: (file, before, after)."""
         super().__init__(label)
         self.window, self.item = window, item
         self.before, self.after = before.copy(), after.copy()
+        self.others = [(other, old.copy(), new.copy()) for other, old, new in others]
         self.mergeable = mergeable
         self.reveal = reveal  # undo and redo select the file they changed, so the change is seen
         self._pushed = False  # the first redo is the edit itself, on the file already shown
@@ -36,18 +39,27 @@ class SettingsCommand(QUndoCommand):
 
     def mergeWith(self, other: QUndoCommand) -> bool:
         if (isinstance(other, SettingsCommand) and other.item is self.item
-                and other.text() == self.text() and self.window.merge_open):
+                and other.text() == self.text() and self.window.merge_open
+                and [o[0] for o in other.others] == [o[0] for o in self.others]):
             self.after = other.after.copy()
+            self.others = [
+                (item, old, new[2].copy())
+                for (item, old, _), new in zip(self.others, other.others)
+            ]
             return True
         return False
 
     def redo(self) -> None:
+        for item, _, after in self.others:
+            self.window.apply_settings(item, after)
         self.window.apply_settings(self.item, self.after)
         if self._pushed and self.reveal:
             self.window.reveal(self.item)
         self._pushed = True
 
     def undo(self) -> None:
+        for item, before, _ in self.others:
+            self.window.apply_settings(item, before)
         self.window.apply_settings(self.item, self.before)
         if self.reveal:
             self.window.reveal(self.item)

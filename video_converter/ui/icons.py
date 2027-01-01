@@ -102,18 +102,22 @@ _SHAPES = {
     "check":
     '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
     "star":
-    '<path d="M12 3.500l2.600 5.500 6 .8-4.400 4.100 1.100 6L12 17l-5.300 2.900 1.100-6L3.400 9.800l6-.8z"/>',
+    '<path d="M12 3.500l2.600 5.500 6 .8-4.400 4.100 1.100 6L12 17l-5.300 2.900'
+    ' 1.100-6L3.400 9.800l6-.8z"/>',
     "photo":
     '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/>'
     '<path d="M4 18l5.500-5.500 4 4L16 14l4.500 4"/>',
     "mic":
-    '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
+    '<rect x="9" y="3" width="6" height="11" rx="3"/>'
+    '<path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
     "record":
     '<circle cx="12" cy="12" r="6" fill="C" stroke="none"/>',
     "hide":
-    '<path d="M4 4h5v5H4zM15 4h5v5h-5zM9.500 9.500h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z" fill="C" stroke="none"/>',
+    '<path d="M4 4h5v5H4zM15 4h5v5h-5zM9.500 9.500h5v5h-5zM4 15h5v5H4zM15'
+    ' 15h5v5h-5z" fill="C" stroke="none"/>',
     "settings":
-    '<path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.500"/><circle cx="10" cy="17" r="2.500"/>',
+    '<path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.500"/>'
+    '<circle cx="10" cy="17" r="2.500"/>',
     "more":
     '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
     "fit":

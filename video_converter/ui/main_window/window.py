@@ -33,10 +33,15 @@ from .preferences import PreferencesMixin
 from .projects import ProjectsMixin, projects_folder
 from .previews import PreviewsMixin
 from .selection import SelectionMixin
+from .several import SeveralMixin
 from .shortcuts import ShortcutsMixin
 from .updates import UpdatesMixin
+from .voice import VoiceMixin
+from .whole import WholeMixin
+from .windows import WindowsMixin
 
 UNDO_LIMIT = 300
+WHOLE_WAIT_MS = 900  # the joined preview is made again this long after the last change
 
 
 class Signals(QObject):
@@ -53,6 +58,9 @@ class Signals(QObject):
     draftReady = Signal(object, object)  # item, the quick draft of its preview copy
     proxyDropped = Signal(object)  # item whose paused smooth preview was given up
     frameSaved = Signal(str, str)  # where the frame was saved ("" if it wasn't), why not
+    wholeProgress = Signal(int, float)  # the joined preview: its request token, how far it is
+    wholeReady = Signal(int, object, str)  # token, the file or None, why not
+    updateFetched = Signal(object, object)  # the release, its installer or None
     updateChecked = Signal(
         object, object)  # when the check was made (None = not), the newer release or None
 
@@ -60,13 +68,17 @@ class Signals(QObject):
 class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, EditingMixin,
                  CaptionsMixin, PreviewsMixin, PlaybackMixin, GraphicsMixin, HelpMixin,
                  ExportingMixin, UpdatesMixin, ShortcutsMixin, LifecycleMixin, HomeMixin,
-                 ProjectsMixin, QMainWindow):
+                 ProjectsMixin, SeveralMixin, WholeMixin, WindowsMixin, VoiceMixin, QMainWindow):
 
     def __init__(
             self, ffmpeg: str, settings: Optional[QSettings] = None,
             projects_dir: Optional[Path] = None):
         super().__init__()
         self._init_home()
+        self._init_several()
+        self._init_whole()
+        self._init_windows()
+        self._init_voice()
         self._init_projects(projects_folder(projects_dir, settings))
         self.ffmpeg = ffmpeg
         # The storage key keeps the app's original name so saved settings and presets carry over.
@@ -85,6 +97,7 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         tempclean.mark_owner(
             self.tmpdir)  # so a later start doesn't sweep this folder up while the window is open
         self.closed = False
+        self._folder_labels: list = []  # where else the exports' folder is shown
         # closing to start the app again, after the user agreed to stop exports
         self._restarting = False
         self.confirm_heavy_exports = True  # ask before an export that needs a lot of memory
@@ -113,6 +126,9 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         self.signals.draftReady.connect(self._on_draft_ready)
         self.signals.frameSaved.connect(self._on_frame_saved)
         self.signals.updateChecked.connect(self._on_update_checked)
+        self.signals.updateFetched.connect(self._on_update_fetched)
+        self.signals.wholeProgress.connect(self._on_whole_progress)
+        self.signals.wholeReady.connect(self._on_whole_ready)
         self.proxies = ProxyMaker(
             ffmpeg, self.tmpdir / "preview", self.signals.proxyProgress.emit,
             self.signals.proxyDone.emit, self.signals.proxyDropped.emit,
@@ -121,6 +137,8 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         self._after_busy = False  # a before/after picture is being rendered: at most one at a time
         self._after_again = False  # ...and another was asked for meanwhile
         self._after_timer = QTimer(self, singleShot=True, interval=250, timeout=self._render_after)
+        self._whole_timer = QTimer(
+            self, singleShot=True, interval=WHOLE_WAIT_MS, timeout=self._make_whole)
         self._gpu_started = False
         self._gpu_timer = QTimer(
             self, singleShot=True, interval=GPU_SEARCH_LATEST_MS, timeout=self.start_gpu_search)
@@ -137,7 +155,7 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.setAcceptDrops(True)
-        self.resize(1320, 840)
+        self.resize(1360, 860)
         self._build()
         self._load_preferences()
         self._connect()

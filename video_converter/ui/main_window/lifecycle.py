@@ -35,8 +35,17 @@ class LifecycleMixin:
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
+            if self.home is not None:
+                self.home.set_drop_target(True)
+
+    def dragLeaveEvent(self, event) -> None:
+        if self.home is not None:
+            self.home.set_drop_target(False)
+        super().dragLeaveEvent(event)
 
     def dropEvent(self, event) -> None:
+        if self.home is not None:
+            self.home.set_drop_target(False)
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
         if paths:
             event.acceptProposedAction()
@@ -68,6 +77,11 @@ class LifecycleMixin:
             event.ignore()  # no clear decision about the work: the app stays open
             return
         self._save_preferences()
+        if self.recorder is not None:
+            self._let_go_of_microphone()
+        self.stop_whole()
+        self._drop_voice_players()
+        self._install_on_close()
         QApplication.instance().removeEventFilter(self)
         self.queue.shutdown()
         self.player.load(None)  # lets go of the preview copy's file

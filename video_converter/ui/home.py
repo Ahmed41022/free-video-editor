@@ -1,4 +1,4 @@
-"""The home page: the projects at the top, the features to start with below."""
+"""The start page: a place to drop files, quick jobs, and the recent work."""
 
 from __future__ import annotations
 
@@ -8,19 +8,19 @@ from typing import Optional
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QImageReader, QPixmap
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
-    QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import APP_NAME
-from ..i18n import is_rtl, isolate, ntr, tr
+from ..i18n import N_, is_rtl, isolate, join_parts, ntr, tr
 from ..projects import ProjectInfo, Recovery, format_date, format_date_time
 from . import icons
-from .features import FEATURES
+from .parts import Flow, icon_button, repolish
 
-CARD_WIDTH = 196
-FEATURE_HEIGHT = 132  # room for a title and three lines of description, in either language
-THUMB_SIZE = QSize(172, 97)  # a card's picture is never bigger, so 50 cards stay small in memory
+CARD_WIDTH = 220
+CARD_HEIGHT = 176
+NEWEST = 5  # how much of the recent work is shown at first
+THUMB_SIZE = QSize(200, 112)  # a card's picture is never bigger, so 50 cards stay small in memory
 BATCH = 6  # project cards made per turn of the event loop, so the page stays responsive
 
 
@@ -111,32 +111,9 @@ def _label(text: str, name: str = "", wrap: bool = False) -> Text:
     return label
 
 
-class FeatureCard(QPushButton):
-    """A feature to start with."""
-
-    def __init__(self, feature, parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.feature = feature
-        self.setObjectName("card")
-        self.setFixedSize(CARD_WIDTH, FEATURE_HEIGHT)
-        self.setToolTip(tr(feature.text))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(4)
-        picture = _label("")
-        picture.setPixmap(icons.icon(feature.icon, size=22).pixmap(22, 22))
-        picture.setFixedHeight(24)
-        layout.addWidget(picture)
-        layout.addWidget(_label(tr(feature.title), "cardTitle"))
-        layout.addWidget(_label(tr(feature.text), "muted", wrap=True), 1)
-        self.setAccessibleName(tr(feature.title))
-
-    def sizeHint(self) -> QSize:
-        return QSize(CARD_WIDTH, FEATURE_HEIGHT)
-
-
 class ProjectCard(QPushButton):
-    """A project: its picture, name and the day it was last saved. Clicking it opens it."""
+    """A piece of work: its picture, its name and when it was last changed. Clicking it opens
+    it."""
     renameRequested = Signal(str)
     deleteRequested = Signal(str)
 
@@ -144,44 +121,47 @@ class ProjectCard(QPushButton):
         super().__init__(parent)
         self.info = info
         self.setObjectName("card")
-        self.setFixedSize(CARD_WIDTH, 196)
+        self.setFixedSize(CARD_WIDTH, CARD_HEIGHT)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 8)
-        layout.setSpacing(4)
+        layout.setContentsMargins(10, 10, 6, 8)
+        layout.setSpacing(6)
         self.picture = _label("")
         self.picture.setObjectName("cardPicture")
         self.picture.setFixedSize(THUMB_SIZE)
         self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.load_picture()
-        layout.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignLeading)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        words = QVBoxLayout()
+        words.setSpacing(1)
         self.title = _label("", "cardTitle")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.title.set_plain(
             self.title.fontMetrics().elidedText(
-                info.name, Qt.TextElideMode.ElideRight, CARD_WIDTH - 24))
-        layout.addWidget(self.title)
+                info.name, Qt.TextElideMode.ElideRight, CARD_WIDTH - 60))
+        words.addWidget(self.title)
         self.date = _label(
-            tr("Saved {date}", date=isolate(format_date(info.saved))) if info.saved else "",
-            "muted")
-        self.date.setToolTip(format_date_time(info.saved))
-        layout.addWidget(self.date)
-        row = QHBoxLayout()
-        row.setSpacing(4)
-        self.rename_button = QPushButton(tr("Rename"))
-        self.rename_button.setObjectName("chip")
-        self.rename_button.clicked.connect(lambda: self.renameRequested.emit(info.id))
-        self.delete_button = QPushButton(tr("Delete"))
-        self.delete_button.setObjectName("chip")
-        self.delete_button.clicked.connect(lambda: self.deleteRequested.emit(info.id))
-        row.addWidget(self.rename_button)
-        row.addWidget(self.delete_button)
+            join_parts(
+                [
+                    ntr(info.file_count, "{n} file", "{n} files"),
+                    *([isolate(format_date(info.saved))] if info.saved else [])
+                ]), "muted")
+        words.addWidget(self.date)
+        row.addLayout(words, 1)
+        self.more_button = icon_button("more", tr("Rename or delete"))
+        self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self)
+        menu.addAction(tr("Rename"), lambda: self.renameRequested.emit(info.id))
+        menu.addAction(tr("Delete"), lambda: self.deleteRequested.emit(info.id))
+        self.more_button.setMenu(menu)
+        row.addWidget(self.more_button)
         layout.addLayout(row)
-        self.setToolTip(
-            ntr(info.file_count, "{n} file", "{n} files") + "\n" + format_date_time(info.saved))
+        self.setToolTip(f"{info.name}\n{format_date_time(info.saved)}")
         self.setAccessibleName(info.name)
 
     def sizeHint(self) -> QSize:
-        return QSize(CARD_WIDTH, 196)
+        return QSize(CARD_WIDTH, CARD_HEIGHT)
 
     def load_picture(self) -> None:
         """Read the small picture the project keeps, already shrunk to the size shown."""
@@ -224,18 +204,25 @@ class RecoveryRow(QFrame):
         row.addWidget(self.discard_button)
 
 
+# The six things people come for most: key, picture, name.
+QUICK_JOBS = (
+    ("phone", "phone", N_("Fix for my phone")), ("vertical", "crop", N_("Make it vertical")),
+    ("smaller", "size", N_("Make it smaller")), ("cut", "scissors", N_("Cut it")),
+    ("captions", "captions", N_("Add captions")), ("sound", "music", N_("Get the sound")))
+
+
 class HomePage(QScrollArea):
-    """Projects first (recovered work, then the cards), then the features."""
-    newProjectRequested = Signal()
+    """A place to drop files, six quick jobs, and the recent work."""
+    filesRequested = Signal()
+    folderRequested = Signal()
+    jobChosen = Signal(str)  # a QUICK_JOBS key
     openProjectRequested = Signal(str)
     renameProjectRequested = Signal(str)
     deleteProjectRequested = Signal(str)
     recoverRequested = Signal(object)
     discardRecoveryRequested = Signal(object)
-    featureChosen = Signal(str)
-    startRequested = Signal()  # start in general: add files and edit
     backToEditorRequested = Signal()
-    showProjectsRequested = Signal(bool)  # the Hide / Show them links
+    showProjectsRequested = Signal(bool)  # the Hide / Show links
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -245,25 +232,8 @@ class HomePage(QScrollArea):
         content = QWidget()
         self.setWidget(content)
         outer = QVBoxLayout(content)
-        outer.setContentsMargins(32, 24, 32, 24)
-        outer.setSpacing(14)
-
-        head = QHBoxLayout()
-        titles = QVBoxLayout()
-        title = Text(APP_NAME)
-        title.setObjectName("homeTitle")
-        titles.addWidget(title)
-        subtitle = Text(tr("Pick up where you left off, or start with the feature you need."))
-        subtitle.setObjectName("muted")
-        subtitle.setWordWrap(True)
-        titles.addWidget(subtitle)
-        head.addLayout(titles, 1)
-        self.back_button = QPushButton(tr("Back to editing"))
-        self.back_button.setObjectName("primary")
-        self.back_button.clicked.connect(self.backToEditorRequested)
-        self.back_button.hide()
-        head.addWidget(self.back_button, 0, Qt.AlignmentFlag.AlignTop)
-        outer.addLayout(head)
+        outer.setContentsMargins(40, 16, 40, 24)
+        outer.setSpacing(16)
 
         self.recovery_box = QWidget()
         self.recovery_layout = QVBoxLayout(self.recovery_box)
@@ -272,71 +242,95 @@ class HomePage(QScrollArea):
         self.recovery_box.hide()
         outer.addWidget(self.recovery_box)
 
+        self.drop = QFrame()
+        self.drop.setObjectName("drop")
+        self.drop.setMinimumHeight(330)
+        box = QVBoxLayout(self.drop)
+        box.setContentsMargins(24, 28, 24, 28)
+        box.setSpacing(14)
+        box.addStretch(1)
+        center = Qt.AlignmentFlag.AlignHCenter
+        title = Text(tr("Drop a video here"))
+        title.setObjectName("homeTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(title, 0, center)
+        note = Text(tr("Videos, photos or sound. They stay on this PC; nothing is uploaded."))
+        note.setObjectName("muted")
+        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(note, 0, center)
         row = QHBoxLayout()
-        heading = Text(tr("Projects"))
-        heading.setObjectName("heading")
+        row.setSpacing(10)
+        row.addStretch(1)
+        self.files_button = QPushButton(tr("Choose files"))
+        self.files_button.setObjectName("primary")
+        self.files_button.clicked.connect(self.filesRequested)
+        self.folder_button = QPushButton(tr("Choose a folder"))
+        self.folder_button.clicked.connect(self.folderRequested)
+        self.back_button = QPushButton()
+        self.back_button.clicked.connect(self.backToEditorRequested)
+        self.back_button.hide()
+        for button in (self.files_button, self.folder_button, self.back_button):
+            button.setMinimumHeight(40)
+            row.addWidget(button)
+        row.addStretch(1)
+        box.addLayout(row)
+        jobs = QWidget()
+        flow = Flow(jobs, spacing=10, centered=True)
+        self.job_buttons: dict[str, QPushButton] = {}
+        for key, icon, name in QUICK_JOBS:
+            button = self.job_buttons[key] = QPushButton(tr(name))
+            button.setObjectName("pill")
+            button.setProperty("iconName", icon)
+            button.setIcon(icons.icon(icon))
+            button.clicked.connect(lambda _=False, key=key: self.jobChosen.emit(key))
+            flow.addWidget(button)
+        box.addSpacing(10)
+        box.addWidget(jobs)
+        box.addStretch(1)
+        outer.addWidget(self.drop, 1)
+
+        self.projects_header = QWidget()
+        row = QHBoxLayout(self.projects_header)
+        row.setContentsMargins(0, 0, 0, 0)
+        heading = Text(tr("Carry on with"))
+        heading.setObjectName("panelTitle")
         row.addWidget(heading)
         row.addStretch(1)
+        self.all_button = QPushButton(tr("See all"))
+        self.all_button.setObjectName("link")
+        self.all_button.clicked.connect(self.show_all)
+        row.addWidget(self.all_button)
         self.hide_button = QPushButton(tr("Hide"))
+        self.hide_button.setObjectName("link")
         self.hide_button.setToolTip(
-            tr("Hide your projects on this page. Nothing is deleted; you can show them again."))
+            tr("Hide your recent work on this page. Nothing is deleted; you can show it again."))
         self.hide_button.clicked.connect(lambda: self.showProjectsRequested.emit(False))
         row.addWidget(self.hide_button)
-        self.new_button = QPushButton(tr("New project"))
-        self.new_button.setObjectName("primary")
-        self.new_button.clicked.connect(self.newProjectRequested)
-        row.addWidget(self.new_button)
-        self.projects_header = QWidget()
-        self.projects_header.setLayout(row)
-        row.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.projects_header)
-        self.hidden_note = QWidget()
-        note = QHBoxLayout(self.hidden_note)
-        note.setContentsMargins(0, 0, 0, 0)
-        note.addWidget(Text(tr("Your projects are hidden.")))
-        self.show_button = QPushButton(tr("Show them"))
-        self.show_button.clicked.connect(lambda: self.showProjectsRequested.emit(True))
-        note.addWidget(self.show_button)
-        note.addStretch(1)
-        self.hidden_note.hide()
-        outer.addWidget(self.hidden_note)
-        self.empty_label = Text(
-            tr(
-                "No projects yet. A project keeps your editing, so you can close the app and "
-                "carry on later."))
-        self.empty_label.setObjectName("muted")
-        self.empty_label.setWordWrap(True)
-        outer.addWidget(self.empty_label)
         self.project_grid = CardGrid(CARD_WIDTH)
         outer.addWidget(self.project_grid)
-
-        row = QHBoxLayout()
-        heading = Text(tr("Start with a feature"))
-        heading.setObjectName("heading")
-        row.addWidget(heading)
-        row.addStretch(1)
-        self.start_button = QPushButton(tr("Start editing"))
-        self.start_button.setToolTip(tr("Open the editor and add files, with every setting open"))
-        self.start_button.clicked.connect(self.startRequested)
-        row.addWidget(self.start_button)
-        outer.addLayout(row)
-        self.feature_grid = CardGrid(CARD_WIDTH)
-        self.feature_cards: dict[str,
-                                 FeatureCard] = {}  # made a few at a time, after the first paint
-        outer.addWidget(self.feature_grid)
-        outer.addStretch(1)
+        self.show_button = QPushButton(tr("Show my recent work"))
+        self.show_button.setObjectName("link")
+        self.show_button.clicked.connect(lambda: self.showProjectsRequested.emit(True))
+        self.show_button.hide()
+        outer.addWidget(self.show_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.projects_shown = True
+        self.everything = False  # all of the recent work, not only the newest
         self.project_cards: list[ProjectCard] = []
         self._projects: list[ProjectInfo] = []
-        self._features = list(FEATURES)
+        self._known: list[ProjectInfo] = []
         self._timer = QTimer(self, singleShot=True, interval=0, timeout=self._make_batch)
-        self._timer.start()
+
+    def set_drop_target(self, on: bool) -> None:
+        """Files are being dragged over the window."""
+        self.drop.setProperty("over", on)
+        repolish(self.drop)
 
     @property
     def loading(self) -> bool:
         """Whether cards are still being made."""
-        return bool(self._projects or self._features)
+        return bool(self._projects)
 
     def finish(self) -> None:
         """Make every card now (the page normally makes them a few at a time)."""
@@ -344,8 +338,8 @@ class HomePage(QScrollArea):
             self._make_batch()
 
     def set_work(self, name: Optional[str]) -> None:
-        """Offer a way back to the work that is open (`name`: its project's name, or "" for work
-        that is not in a project); None means there is none."""
+        """Offer a way back to the work that is open (`name`, or "" when it has none yet); None
+        means there is none."""
         self.back_button.setVisible(name is not None)
         if name is not None:
             self.back_button.setText(
@@ -364,44 +358,40 @@ class HomePage(QScrollArea):
         self.recovery_box.setVisible(bool(recoveries))
 
     def set_projects_shown(self, shown: bool) -> None:
-        """Show the projects section, or (hidden) a note with a way to bring it back. Nothing on
-        disk changes."""
+        """Show the recent work, or only a way to bring it back. Nothing on disk changes."""
         self.projects_shown = shown
-        self.projects_header.setVisible(shown)
         self.project_grid.setVisible(shown)
-        self.hidden_note.setVisible(not shown)
+        self.show_button.setVisible(not shown)
         if not shown:
-            self.empty_label.hide()
+            self.projects_header.hide()
 
     def set_projects(self, projects: list[ProjectInfo]) -> None:
-        """Show the projects. The cards are made a few at a time, so a long list doesn't hold up
-        the window."""
+        """Show the newest work, in one row; "See all" shows the rest. The cards are made a few at
+        a time, so a long list doesn't hold up the window."""
         self._timer.stop()
         self.project_grid.clear()
         self.project_cards = []
         if not self.projects_shown:
             projects = []  # no card, and so no picture, is made while they are hidden
-        self._projects = list(projects)
-        self.empty_label.setVisible(self.projects_shown and not projects)
+        self._known = list(projects)
+        self.projects_header.setVisible(bool(projects))
+        self.all_button.setVisible(len(projects) > NEWEST and not self.everything)
+        self._projects = self._known if self.everything else self._known[:NEWEST]
+        self._projects = list(self._projects)
         self._timer.start()
 
+    def show_all(self) -> None:
+        self.everything = True
+        self.set_projects(self._known)
+
     def _make_batch(self) -> None:
-        made = 0
-        while self._projects and made < BATCH:
-            info = self._projects.pop(0)
+        for info in self._projects[:BATCH]:
             card = ProjectCard(info)
             card.clicked.connect(lambda _=False, key=info.id: self.openProjectRequested.emit(key))
             card.renameRequested.connect(self.renameProjectRequested)
             card.deleteRequested.connect(self.deleteProjectRequested)
             self.project_grid.add(card)
             self.project_cards.append(card)
-            made += 1
-        while not self._projects and self._features and made < BATCH:
-            feature = self._features.pop(0)
-            card = FeatureCard(feature)
-            card.clicked.connect(lambda _=False, key=feature.id: self.featureChosen.emit(key))
-            self.feature_grid.add(card)
-            self.feature_cards[feature.id] = card
-            made += 1
+        del self._projects[:BATCH]
         if self.loading:
             self._timer.start()

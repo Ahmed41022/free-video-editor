@@ -1,16 +1,16 @@
-"""Building the window: the bar at the top, the files, the picture, the tools, the timeline, and the
-signals between them."""
+"""Building the window: the bar at the top, the files, the picture, the tools, the timeline, and
+the signals between them."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSplitter,
-    QToolButton, QVBoxLayout, QWidget,
+    QButtonGroup, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy,
+    QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from ... import APP_NAME, i18n
+from ... import APP_NAME
 from ...i18n import N_, tr, trc
 from .. import icons
 from ..inspector import Inspector
@@ -123,8 +123,7 @@ class LayoutMixin:
         self.search_action = action(
             tr("Find anything"), "search", self.open_search, "Ctrl+K",
             tip=tr("Find any tool or setting by its name"))
-        self.settings_action = action(
-            tr("Settings"), "settings", self.open_settings, "Ctrl+,")
+        self.settings_action = action(tr("Settings"), "settings", self.open_settings, "Ctrl+,")
         self.save_action = QAction(self)  # nothing to press: work is kept by itself
         self.save_action.setShortcut(QKeySequence("Ctrl+S"))
         self.save_action.triggered.connect(self.say_saved)
@@ -232,10 +231,6 @@ class LayoutMixin:
         self.add_menu.addActions([self.add_action, self.folder_action])
         self.add_button.setMenu(self.add_menu)
         column.addWidget(self.add_button)
-        # Kept for the code that turns them on and off; Export and the switch do their work.
-        self.join_button, self.export_all_button = QPushButton(self), QPushButton(self)
-        self.join_button.hide()
-        self.export_all_button.hide()
         return strip
 
     # ----- the picture
@@ -262,6 +257,25 @@ class LayoutMixin:
         scope.addStretch(1)
         self.scope_bar.hide()
         column.addWidget(self.scope_bar)
+        # In one video: one clip at a time, or the whole of it.
+        self.clip_button = QPushButton(tr("This clip"))
+        self.whole_button = QPushButton(tr("Whole video"))
+        self.whole_group = QButtonGroup(self)
+        for index, button in enumerate((self.clip_button, self.whole_button)):
+            button.setCheckable(True)
+            self.whole_group.addButton(button, index)
+        self.clip_button.setChecked(True)
+        self.whole_note = QLabel()
+        self.whole_note.setObjectName("muted")
+        self.whole_bar = QWidget()
+        whole = QHBoxLayout(self.whole_bar)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.addStretch(1)
+        whole.addWidget(segments(self.clip_button, self.whole_button))
+        whole.addWidget(self.whole_note)
+        whole.addStretch(1)
+        self.whole_bar.hide()
+        column.addWidget(self.whole_bar)
         column.addWidget(self.view, 1)
         self.shape_bar = self.inspector.shape_bar
         column.addWidget(self.shape_bar)
@@ -286,8 +300,7 @@ class LayoutMixin:
         self.tool_buttons: dict[str, QToolButton] = {}
         for key, icon, name, tip in TOOLS:
             button = self.tool_buttons[key] = tool_button(icon, tr(name), tr(tip))
-            button.clicked.connect(
-                lambda on, key=key: self.show_tool(key if on else ""))
+            button.clicked.connect(lambda on, key=key: self.show_tool(key if on else ""))
             column.addWidget(button)
         column.addStretch(1)
         return rail
@@ -298,6 +311,8 @@ class LayoutMixin:
         for key, button in self.tool_buttons.items():
             button.setChecked(key == tool)
         self.shape_bar.setVisible(tool == "shape")
+        if tool == "sound":
+            self._show_microphones()
         self.inspector.show_tool("" if tool == "shape" else tool)
         self.panel.setVisible(tool not in ("", "shape"))
         self._fit_width()
@@ -337,7 +352,8 @@ class LayoutMixin:
             left.addWidget(button)
             return button
 
-        side = self.edit_row = QWidget()
+        self.edit_row = QStackedWidget()
+        side = self.cut_row = QWidget()
         left = QHBoxLayout(side)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(2)
@@ -355,9 +371,42 @@ class LayoutMixin:
             lambda: self.trim_at_playhead("end"))
         self.more_button = icon_button("more", tr("More for the timeline"))
         self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.photo_label = QLabel(tr("Show this photo for"))
+        self.photo_box = QDoubleSpinBox()
+        self.photo_box.setRange(0.5, 60.0)
+        self.photo_box.setDecimals(1)
+        self.photo_box.setSuffix(" s")
+        self.photo_box.setKeyboardTracking(False)
+        self.photo_box.valueChanged.connect(self._photo_time_changed)
+        left.addWidget(self.photo_label)
+        left.addWidget(self.photo_box)
         left.addWidget(self.more_button)
         left.addStretch(1)
-        row.addWidget(side, 1)
+        self.edit_row.addWidget(side)
+        # What can be done with the part that is marked.
+        side = self.mark_row = QWidget()
+        left = QHBoxLayout(side)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(2)
+        self.mark_label = QLabel()
+        self.mark_label.setObjectName("notice")
+        left.addWidget(self.mark_label)
+        self.mark_cut_button = word(
+            "scissors", tr("Cut out"), tr("Cut out the marked part (X)"), self.cut_out, "danger")
+        self.mark_keep_button = word(
+            "check", tr("Keep only this"), tr("Cut off everything before and after it"),
+            self.keep_marked)
+        self.mark_speed_button = word(
+            "speed", tr("Speed"), tr("Play the marked part slower or faster"), self.speed_marked)
+        self.mark_hide_button = word(
+            "hide", tr("Hide something"), tr("Hide a part of the picture during the marked part"),
+            self.hide_marked)
+        self.mark_close_button = icon_button("close", tr("Forget the mark (Esc)"))
+        self.mark_close_button.clicked.connect(lambda: self.timeline.set_mark(None))
+        left.addWidget(self.mark_close_button)
+        left.addStretch(1)
+        self.edit_row.addWidget(side)
+        row.addWidget(self.edit_row, 1)
 
         self.back_button = icon_button("back", tr("Back 5 seconds (J)"))
         self.back_button.clicked.connect(lambda: self.player.step(-5))
@@ -453,7 +502,16 @@ class LayoutMixin:
                 "Play the original of this file, not its smooth preview. The smooth preview "
                 "being made is paused, and carries on when you turn this off."))
         self.as_is_action.toggled.connect(self._on_as_is_toggled)
-        self._build_language_actions()
+        self.auto_update_action = QAction(tr("Get new versions by itself"), self)
+        self.auto_update_action.setCheckable(True)
+        self.auto_update_action.setToolTip(
+            tr(
+                "New versions are downloaded in the background. They are installed when you say "
+                "so, or when you close the app."))
+        self.auto_update_action.toggled.connect(self.set_auto_update)
+        self.gpu_action = QAction(tr("Use the graphics card when possible"), self)
+        self.gpu_action.setCheckable(True)
+        self.gpu_action.toggled.connect(self.set_gpu_choice)
 
         more = self.more_menu = QMenu(self)
         self.silences_action = more.addAction(tr("Remove silences…"), self.remove_silences)
@@ -482,21 +540,6 @@ class LayoutMixin:
         self.clear_trim_action.setEnabled(
             bool(edit and (edit.start is not None or edit.end is not None)))
 
-    def _build_language_actions(self) -> None:
-        """English, Arabic, or whatever Windows uses. The choice takes effect on the next start."""
-        self.language_actions: dict[str, QAction] = {}
-        group = QActionGroup(self)
-        group.setExclusive(True)
-        choice = i18n.saved_choice(self.store)
-        for code, label in ((i18n.SYSTEM, tr("Same as Windows")), *i18n.LANGUAGES.items()):
-            act = QAction(label, self)
-            act.setCheckable(True)
-            act.setChecked(code == choice)
-            act.setProperty("language", code)
-            group.addAction(act)
-            act.triggered.connect(lambda _=False, code=code: self.set_language_choice(code))
-            self.language_actions[code] = act
-
     def _build_exports(self) -> None:
         """The list of exports, in a little window under its button."""
         self.queue_panel = QueuePanel(self.queue, self.bridge)
@@ -515,6 +558,8 @@ class LayoutMixin:
         self.media_list.model().rowsMoved.connect(self._rows_moved)
         self.media_list.customContextMenuRequested.connect(self._media_menu)
         self.mode_group.idClicked.connect(lambda index: self.set_one_video(index == 1))
+        self.whole_group.idClicked.connect(lambda index: self.show_whole(index == 1))
+        self.media_list.transitionRequested.connect(self._transition_pressed)
         self.player.frameReady.connect(self.view.set_frame)
         self.view.framePainted.connect(self.player.frame_painted)
         self.player.frame_limit = self._frame_limit
@@ -535,14 +580,17 @@ class LayoutMixin:
         self.view.cropEditFinished.connect(self._edit_finished)
         self.view.overlayPicked.connect(self._overlay_picked)
         self.view.overlayMoved.connect(self._overlay_moved)
+        self.view.hideMoved.connect(self._hide_moved)
         self.view.overlayEditFinished.connect(self._edit_finished)
         self.inspector.settingsEdited.connect(self._inspector_edited)
-        self.inspector.applyToAllRequested.connect(self.apply_to_all)
-        self.inspector.savePresetRequested.connect(self.save_preset)
         self.inspector.playheadRequested.connect(self.trim_at_playhead)
         self.inspector.cutRequested.connect(self.cut_at)
         self.inspector.removeSilencesRequested.connect(self.remove_silences)
-        self.inspector.outputFolderRequested.connect(self.choose_output_folder)
+        self.inspector.outputFolderRequested.connect(lambda: self.choose_output_folder())
+        self.inspector.hides.addRequested.connect(self.hide_marked)
+        self.inspector.hides.timeRequested.connect(self._hide_time)
+        self.inspector.hides.picked.connect(self._show_hide)
+        self.inspector.voices.recordRequested.connect(self.toggle_recording)
         self.inspector.autoCaptionsRequested.connect(self.make_captions)
         self.inspector.editCaptionsRequested.connect(self.edit_captions)
         self.inspector.textSelected.connect(self._text_selected)
@@ -569,8 +617,11 @@ class LayoutMixin:
             name = special.get(button) or button.property("iconName")
             if not name:
                 continue
-            tone = {"danger": "danger", "play": "window", "status": "tint_text"}.get(
-                button.objectName())
+            tone = {
+                "danger": "danger",
+                "play": "window",
+                "status": "tint_text"
+            }.get(button.objectName())
             if button.objectName() == "tool":
                 button.setIcon(icons.two_tone(name, "muted", "tint_text"))
             else:

@@ -46,6 +46,9 @@ class PreviewsMixin:
         copy = self._preview_copy(item)
         if item.loading:
             self.player.load(None)
+        elif item.info is not None and item.info.still:
+            self.player.load(None)
+            self.view.set_frame(self._photo_picture(item.path, 2000), True)
         elif copy is not None:
             self.player.load(copy, upright=True)
         elif self._awaiting_copy(item):
@@ -98,9 +101,10 @@ class PreviewsMixin:
         copy that was paused carries on (it has the work first again) unless the file is set to
         play as it is."""
         self._apply_copy_priorities()
-        if (self.closed or not self.smooth_previews or item.play_original or item.loading
-                or item.error or item.proxy is not None or item.proxy_failed
-                or item.proxy_progress is not None or not needs_proxy(item.info)):
+        if (self.closed or (item.info is not None and item.info.still) or not self.smooth_previews
+                or item.play_original or item.loading or item.error or item.proxy is not None
+                or item.proxy_failed or item.proxy_progress is not None
+                or not needs_proxy(item.info)):
             self._update_preview_status()
             return
         item.proxy_progress = 0.0

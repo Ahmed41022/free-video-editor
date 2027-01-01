@@ -8,34 +8,35 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
 
 from ...core import ConversionError
-from ...i18n import isolate, join_parts, ntr, tr
-from ...jobs import Clip, Job
-from ...project import OUTPUT_AUDIO
+from ...i18n import isolate, tr
+from ...jobs import Job
 from ...stills import IMAGE_EXTENSIONS, save_frame
 from ...video import REVERSE_WARN_BYTES, format_memory
-from .items import MediaItem
 
 
 class ExportingMixin:
     """Export jobs, the output folder and saving a frame."""
 
-    def choose_output_folder(self) -> None:
-        menu = QMenu(self)
-        menu.addAction(tr("Choose a folder…"), self._pick_output_folder)
+    def choose_output_folder(self, parent: Optional[QWidget] = None) -> None:
+        menu = QMenu(parent or self)
+        menu.addAction(tr("Choose a folder…"), lambda: self._pick_output_folder(parent))
         reset = menu.addAction(
             tr("Next to each original file"), lambda: self._set_output_folder(None))
         reset.setEnabled(self.output_dir is not None)
-        # Under the Change… button, whether it was clicked or pressed from the keyboard (the mouse
-        # may be anywhere).
-        button = self.inspector.change_button
-        menu.exec(button.mapToGlobal(QPoint(0, button.height())))
+        # Under the button that was pressed, by mouse or keyboard.
+        button = QApplication.focusWidget() if parent else self.inspector.change_button
+        menu.exec(
+            button.mapToGlobal(QPoint(0, button.height())) if button is not None else QCursor.pos(
+            ))
 
-    def _pick_output_folder(self) -> None:
+    def _pick_output_folder(self, parent: Optional[QWidget] = None) -> None:
         folder = QFileDialog.getExistingDirectory(
-            self, tr("Save exports to"), str(self.output_dir or ""))
+            parent or self.export_window or self, tr("Save exports to"),
+            str(self.output_dir or ""))
         if folder:
             self._set_output_folder(Path(folder))
 
@@ -45,23 +46,11 @@ class ExportingMixin:
         self._save_preferences()
 
     def _show_output_folder(self) -> None:
-        self.inspector.set_output_folder(
-            str(self.output_dir) if self.output_dir else tr("Next to each original file"))
-
-    def _make_job(self, item: MediaItem) -> Optional[Job]:
-        """A job for exporting `item`, or None (with a message) if it can't be exported yet."""
-        if item.loading:
-            self.statusBar().showMessage(
-                tr(
-                    "{name} is still loading; try again in a moment.",
-                    name=isolate(item.path.name)), 4000)
-            return None
-        if item.error:
-            self.statusBar().showMessage(
-                tr("Can't export {name}: {error}", name=isolate(item.path.name), error=item.error),
-                6000)
-            return None
-        return Job(item.path, item.settings.copy(), self.output_dir, item.info)
+        text = isolate(str(
+            self.output_dir)) if self.output_dir else tr("Next to each original file")
+        self.inspector.set_output_folder(text)
+        for label in self._folder_labels:
+            label.setText(text)
 
     def _confirm_heavy(self, jobs: list[Job]) -> bool:
         """Ask whether to go ahead with exports that play something backwards and need a lot of
@@ -99,89 +88,9 @@ class ExportingMixin:
                 tr("Left out the exports that need a lot of memory."), 6000)
         return [self.queue.add(job) for job in jobs]
 
-    def export_current(self) -> None:
-        job = self._make_job(self.current) if self.current is not None else None
-        if job and self._queue_jobs([job]):
-            self.statusBar().showMessage(
-                tr("Exporting {name}…", name=isolate(self.current.path.name)), 4000)
-
-    def export_all(self) -> None:
-        jobs, left_out = [], []
-        for item in list(self.items):
-            job = self._make_job(item)
-            if job:
-                jobs.append(job)
-            else:
-                left_out.append(item)
-        count = len(self._queue_jobs(jobs))
-        parts = [ntr(count, "Added {n} export to the queue.", "Added {n} exports to the queue.")
-                 ] if count else []
-        # A single file left out on its own already has _make_job's message; otherwise say which
-        # ones were.
-        if left_out and (count or len(left_out) > 1):
-            names = join_parts(
-                [item.path.name for item in left_out[:3]] + (["…"] if len(left_out) > 3 else []))
-            parts.append(
-                ntr(
-                    len(left_out),
-                    "Left out {n} file that is still loading or can't be read: {names}",
-                    "Left out {n} files that are still loading or can't be read: {names}",
-                    names=names))
-        if parts:
-            self.statusBar().showMessage(" ".join(parts), 8000 if left_out else 4000)
-
-    def join_clips(self) -> None:
-        """Export the selected files (or all of them, if one or none is selected) as one file,
-        in list order, with the first file's output settings."""
-        selected = {
-            id(self._item_at(self.media_list.row(li)))
-            for li in self.media_list.selectedItems()
-        }
-        chosen = [item for item in self.items
-                  if id(item) in selected] if len(selected) > 1 else list(self.items)
-        if len(chosen) < 2:
-            self.statusBar().showMessage(tr("Add two or more files to join them into one."), 4000)
-            return
-        loading = next((item for item in chosen if item.loading), None)
-        if loading is not None:
-            self.statusBar().showMessage(
-                tr(
-                    "{name} is still loading; try again in a moment.",
-                    name=isolate(loading.path.name)), 4000)
-            return
-        broken = next((item for item in chosen if item.error), None)
-        if broken is not None:
-            self.statusBar().showMessage(
-                tr(
-                    "Can't join {name}: {error}", name=isolate(broken.path.name),
-                    error=broken.error), 6000)
-            return
-        first = chosen[0]
-        audio = first.settings.output == OUTPUT_AUDIO
-        if not audio and first.settings.edit.output_format.codec == "gif":
-            self.statusBar().showMessage(
-                tr(
-                    "Joined clips can't be saved as a GIF: choose another format for the "
-                    "first file."), 6000)
-            return
-        silent = next((item for item in chosen if not audio and not item.info.has_video), None)
-        if silent is not None:
-            self.statusBar().showMessage(
-                tr(
-                    "{name} has no picture, so it can only be joined as MP3: set the "
-                    "first file's output to Audio (MP3).", name=isolate(silent.path.name)), 6000)
-            return
-        clips = [Clip(item.path, item.settings.copy(), item.info) for item in chosen]
-        job = Job(first.path, first.settings.copy(), self.output_dir, first.info, clips=clips)
-        if self._queue_jobs([job]):
-            self.statusBar().showMessage(
-                ntr(
-                    len(chosen), "Joining {n} file into one {kind}…",
-                    "Joining {n} files into one {kind}…", kind="MP3" if audio else tr("video")),
-                4000)
-
     def _job_updated(self, job: Job) -> None:
         self.proxies.set_background(self.queue.paused or not self.queue.busy)
+        self._show_export_status()
         if job.state.finished and job.state.value == "Failed":
             self.statusBar().showMessage(
                 tr("Export failed: {name}", name=isolate(job.source.name)), 6000)

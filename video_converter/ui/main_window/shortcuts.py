@@ -11,6 +11,9 @@ from PySide6.QtWidgets import (
 )
 
 FRAME_STEP = 1 / 30
+# What the keys do while the whole video is shown: play it, not cut it.
+PLAY_KEYS = (
+    Qt.Key.Key_Space, Qt.Key.Key_K, Qt.Key.Key_J, Qt.Key.Key_L, Qt.Key.Key_Left, Qt.Key.Key_Right)
 
 
 class ShortcutsMixin:
@@ -28,6 +31,8 @@ class ShortcutsMixin:
                       (QLineEdit, QTextEdit, QPlainTextEdit,
                        QAbstractSpinBox)) or (isinstance(focus, QComboBox) and focus.isEditable()):
             return False
+        if self.rail.isAncestorOf(focus):
+            return key != Qt.Key.Key_Space
         if focus is self.media_list or focus is self.media_list.viewport() or focus is self.view \
                 or focus is self.timeline:
             return True
@@ -59,13 +64,22 @@ class ShortcutsMixin:
             Qt.Key.Key_I: lambda: self.trim_at_playhead("start"),
             Qt.Key.Key_O: lambda: self.trim_at_playhead("end"),
             Qt.Key.Key_S: lambda: self.cut_at("split"),
-            Qt.Key.Key_X: lambda: self.cut_at("remove"),
+            Qt.Key.Key_X: self.cut_out,
             Qt.Key.Key_B: self.compare_button.click,
             Qt.Key.Key_Home: lambda: self.player.seek(self.current.settings.edit.start or 0.0),
         }
-        if key == Qt.Key.Key_Delete and focus is self.media_list:
-            self.remove_selected()
+        if key == Qt.Key.Key_Delete:
+            if focus is self.media_list:
+                self.remove_selected()
+                return True
+            if self.timeline.mark is not None:
+                self.cut_out()
+                return True
+        if key == Qt.Key.Key_Escape and self.timeline.mark is not None:
+            self.timeline.set_mark(None)
             return True
+        if self.whole and key not in PLAY_KEYS:
+            return super().eventFilter(obj, event)
         handler = handlers.get(key)
         if handler is None:
             return super().eventFilter(obj, event)

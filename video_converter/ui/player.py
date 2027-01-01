@@ -18,7 +18,8 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from ..captions import Logo, TextItem, laid_out, text_box
 from ..decoding import force_software_decoding
 from ..i18n import tr
-from ..timing import Segment
+from ..timing import Segment, rate_of
+from ..video.hide import HideArea
 from . import theme
 
 log = logging.getLogger(__name__)
@@ -46,6 +47,22 @@ def orient_image(image: QImage, rotate_cw: int, mirror: bool) -> QImage:
     if mirror:
         image = image.flipped(Qt.Orientation.Horizontal)
     return image
+
+
+def turn_share(rect: QRectF, rotate_cw: int, mirror: bool) -> QRectF:
+    """Where an area of a picture (as shares of its size) is after `orient_image`."""
+    x, y, w, h = rect.getRect()
+    for _ in range(rotate_cw % 360 // 90):
+        x, y, w, h = 1 - y - h, x, h, w
+    return QRectF(1 - x - w if mirror else x, y, w, h)
+
+
+def turn_share_back(rect: QRectF, rotate_cw: int, mirror: bool) -> QRectF:
+    """The other way round."""
+    x, y, w, h = rect.getRect()
+    if mirror:
+        x = 1 - x - w
+    return turn_share(QRectF(x, y, w, h), -rotate_cw, False)
 
 
 def fit_rect(content: QSizeF, bounds: QRectF) -> QRectF:
@@ -83,6 +100,7 @@ class Player(QObject):
         self.media.errorOccurred.connect(lambda _e, message: self.errorOccurred.emit(message))
         self.media.mediaStatusChanged.connect(self._on_status)
         self.segments: list[Segment] = []  # what the export keeps; [] = everything
+        self.rate = 1.0  # of the whole video; a part can have its own on top of it
         self.source: Optional[Path] = None
         # Frames of a preview copy are already upright (ffmpeg turned them when making it),
         # whatever rotation the original file asks for.
@@ -189,15 +207,27 @@ class Player(QObject):
 
     def set_segments(self, segments: list[Segment]) -> None:
         self.segments = list(segments)
+        self._use_rate(self.position)
 
     def set_rate(self, rate: float) -> None:
+        self.rate = rate
+        self._use_rate(self.position)
+
+    def _use_rate(self, t: float) -> None:
+        """Play at the speed the export has at `t`."""
+        rate = self.rate
+        for segment in self.segments:
+            if segment[0] - 0.01 <= t and (segment[1] is None or t < segment[1] - 0.01):
+                rate *= rate_of(segment)
+                break
+        rate = min(max(rate, 0.1), 16.0)
         if abs(self.media.playbackRate() - rate) > 1e-6:
             self.media.setPlaybackRate(rate)
 
     def next_play_position(self, t: float) -> Optional[float]:
         """Where playback continues from `t`: `t` itself inside a kept part, the start of the
         next kept part inside a cut, or None after the last one."""
-        for a, b in self.segments:
+        for a, b in (tuple(segment)[:2] for segment in self.segments):
             if t < a - 0.05:
                 return a
             if b is None or t < b - 0.05:
@@ -252,6 +282,7 @@ class Player(QObject):
                     self.seek(end)
             elif resume - seconds > 0.01:
                 self.seek(resume)  # jump over a cut
+            self._use_rate(max(seconds, resume or 0.0))
         self.positionChanged.emit(seconds)
 
     def frame_painted(self) -> None:
@@ -329,6 +360,8 @@ class VideoView(QWidget):
     overlayMoved = Signal(
         str, int, float, float)  # kind, index, new x, y (shares of the output frame)
     overlayEditFinished = Signal()
+    hideMoved = Signal(
+        int, object)  # a hidden area's index and its new place (shares of the source)
     framePainted = Signal()  # the picture was drawn: the player may hand over the next frame
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -344,7 +377,7 @@ class VideoView(QWidget):
         self.mirror = False
         self.after_image: Optional[QImage] = None
         self.show_after = False
-        self.placeholder = tr("Drop videos here, or click Add files")
+        self.placeholder = tr("Drop videos here, or press Add")
         # Crop overlay, in oriented source pixels: (frame w, frame h, crop w, crop h, x, y) or None
         self.crop: Optional[tuple[int, int, int, int, int, int]] = None
         self.zoom = 1.0
@@ -353,6 +386,9 @@ class VideoView(QWidget):
         # Text and logo drawn over the output frame, which they can be dragged around.
         self.texts: list[TextItem] = []
         self.logo = Logo()
+        self.hides: list[HideArea] = []  # parts of the picture to hide
+        self.source_time = 0.0  # the playhead on the source, which decides which of them show
+        self._hide_drag: Optional[tuple[int, str, QPointF, QRectF]] = None
         self.out_size: Optional[tuple[int, int]] = None  # the export's width and height
         self.overlay_time: Optional[
             float] = None  # the playhead on the export's timeline; None = cut out
@@ -369,6 +405,7 @@ class VideoView(QWidget):
         self.raw = self._image = self.after_image = None
         self.crop = None
         self.texts, self.out_size, self.selected, self.canvas = [], None, None, False
+        self.hides = []
         if placeholder is not None:
             self.placeholder = placeholder
         self.update()
@@ -440,6 +477,115 @@ class VideoView(QWidget):
                               or self.selected[0] == "logo" and not logo.file):
             self.selected = None
         self.update()
+
+    def set_hides(self, hides: list[HideArea], time: float) -> None:
+        self.hides, self.source_time = list(hides), time
+        if self.selected and self.selected[0] == "hide" and self.selected[1] >= len(hides):
+            self.selected = None
+        self.update()
+
+    def set_source_time(self, time: float) -> None:
+        if time != self.source_time:
+            self.source_time = time
+            if self.hides:
+                self.update()
+
+    def hide_rects(self) -> list[tuple[int, QRectF]]:
+        """The hidden areas to show now (and the selected one): index and place in the window."""
+        frame = self.frame_rect()
+        if frame.isEmpty() or self.show_after:
+            return []
+        rects = []
+        for n, area in enumerate(self.hides):
+            if area.shown_at(self.source_time) or self.selected == ("hide", n):
+                share = turn_share(
+                    QRectF(area.x, area.y, area.width, area.height), self.user_rotate, self.mirror)
+                rects.append(
+                    (
+                        n,
+                        QRectF(
+                            frame.left() + share.x() * frame.width(),
+                            frame.top() + share.y() * frame.height(),
+                            share.width() * frame.width(),
+                            share.height() * frame.height())))
+        return rects
+
+    def _hide_handle_at(self, point: QPointF) -> Optional[tuple[int, str]]:
+        """The hidden area at `point` and what a press there does: "move" or a corner."""
+        for n, rect in reversed(self.hide_rects()):
+            if self.selected == ("hide", n):
+                for name, corner in (("tl", rect.topLeft()), ("tr", rect.topRight()),
+                                     ("bl", rect.bottomLeft()), ("br", rect.bottomRight())):
+                    if (point - corner).manhattanLength() <= 14:
+                        return n, name
+            if rect.contains(point):
+                return n, "move"
+        return None
+
+    def _drag_hide(self, point: QPointF) -> None:
+        index, handle, start, rect = self._hide_drag
+        frame, delta = self.frame_rect(), point - start
+        new = QRectF(rect)
+        if handle == "move":
+            new.translate(delta)
+            new.moveLeft(min(max(new.left(), frame.left()), frame.right() - new.width()))
+            new.moveTop(min(max(new.top(), frame.top()), frame.bottom() - new.height()))
+        else:
+            x = min(max(point.x(), frame.left()), frame.right())
+            y = min(max(point.y(), frame.top()), frame.bottom())
+            if "l" in handle:
+                new.setLeft(min(x, rect.right() - 12))
+            else:
+                new.setRight(max(x, rect.left() + 12))
+            if "t" in handle:
+                new.setTop(min(y, rect.bottom() - 12))
+            else:
+                new.setBottom(max(y, rect.top() + 12))
+        share = QRectF(
+            (new.left() - frame.left()) / frame.width(),
+            (new.top() - frame.top()) / frame.height(),
+            new.width() / frame.width(),
+            new.height() / frame.height())
+        self.hideMoved.emit(index, turn_share_back(share, self.user_rotate, self.mirror))
+
+    def _paint_hides(self, p: QPainter, image: QImage, frame: QRectF) -> None:
+        """What the export will make unreadable, made unreadable here too (drawn simply: the real
+        blur is softer)."""
+        for n, rect in self.hide_rects():
+            area = self.hides[n]
+            source = QRectF(
+                (rect.left() - frame.left()) / frame.width() * image.width(),
+                (rect.top() - frame.top()) / frame.height() * image.height(),
+                rect.width() / frame.width() * image.width(),
+                rect.height() / frame.height() * image.height()).toAlignedRect().intersected(
+                    image.rect())
+            if area.mode == "black" or source.isEmpty():
+                p.fillRect(rect, QColor("black"))
+            else:
+                shrink = max(min(source.width(), source.height()) / 7, 1.0)
+                small = image.copy(source).scaled(
+                    max(round(source.width() / shrink), 2),
+                    max(round(source.height() / shrink), 2), Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation)
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, area.mode != "blocks")
+                p.drawImage(rect, small)
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+    def _paint_hide_frames(self, p: QPainter) -> None:
+        for n, rect in self.hide_rects():
+            chosen = self.selected == ("hide", n)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(
+                QPen(
+                    QColor("#f5b840" if chosen else "#ffffff"), 2 if chosen else 1,
+                    Qt.PenStyle.SolidLine if chosen else Qt.PenStyle.DashLine))
+            p.drawRect(rect)
+            if chosen:
+                p.setBrush(QColor("#f5b840"))
+                p.setPen(Qt.PenStyle.NoPen)
+                for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(),
+                               rect.bottomRight()):
+                    p.drawEllipse(corner, 5, 5)
 
     def set_overlay_time(self, time: Optional[float]) -> None:
         if time != self.overlay_time:
@@ -556,7 +702,7 @@ class VideoView(QWidget):
         p.restore()
         for kind, index, rect in rects:
             if self.selected == (kind, index):
-                pen = QPen(QColor("#f5b83d"))
+                pen = QPen(QColor("#f5b840"))
                 pen.setWidthF(1.5)
                 pen.setStyle(Qt.PenStyle.DashLine)
                 p.setPen(pen)
@@ -626,6 +772,12 @@ class VideoView(QWidget):
                                                                     out.top()) / out.height()
             self._overlay_drag = (kind, index, event.position(), x, y)
             return
+        hide = self._hide_handle_at(event.position())
+        if hide is not None:
+            self.set_selected_overlay(("hide", hide[0]))
+            self.overlayPicked.emit("hide", hide[0])
+            self._hide_drag = (*hide, event.position(), dict(self.hide_rects())[hide[0]])
+            return
         handle = self._handle_at(event.position())
         if handle is None:
             return
@@ -646,8 +798,17 @@ class VideoView(QWidget):
                     kind, index, round(min(max(x + delta.x() / out.width(), 0.0), 1.0), 4),
                     round(min(max(y + delta.y() / out.height(), 0.0), 1.0), 4))
             return
+        if self._hide_drag is not None:
+            self._drag_hide(event.position())
+            return
         if self._drag is None and self._overlay_at(event.position()) is not None:
             self.setCursor(Qt.CursorShape.SizeAllCursor)
+            return
+        hide = self._hide_handle_at(event.position()) if self._drag is None else None
+        if hide is not None:
+            self.setCursor(
+                Qt.CursorShape.SizeAllCursor if hide[1] == "move" else Qt.CursorShape.
+                SizeFDiagCursor if hide[1] in ("tl", "br") else Qt.CursorShape.SizeBDiagCursor)
             return
         if self._drag is None:
             handle = self._handle_at(event.position())
@@ -677,6 +838,9 @@ class VideoView(QWidget):
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
         if self._overlay_drag is not None:
             self._overlay_drag = None
+            self.overlayEditFinished.emit()
+        if self._hide_drag is not None:
+            self._hide_drag = None
             self.overlayEditFinished.emit()
         if self._drag is not None:
             self._drag = None
@@ -718,7 +882,7 @@ class VideoView(QWidget):
                 QRectF(self.rect()).adjusted(8, 8, -8, -8))
             p.drawImage(target, self.after_image)
             self._paint_overlays(p, content=False)
-            self._badge(p, tr("After"))
+            self._badge(p, tr("Result"))
             return
 
         image = self.oriented_image()
@@ -730,6 +894,7 @@ class VideoView(QWidget):
         if self.canvas and self.out_size and not self.crop:
             p.fillRect(self.output_rect(), QColor("black"))
         p.drawImage(frame, image)
+        self._paint_hides(p, image, frame)
 
         rect = self.crop_rect()
         if rect is not None:
@@ -761,9 +926,10 @@ class VideoView(QWidget):
             p.setBrush(QColor("white"))
             for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                 p.drawEllipse(corner, 5, 5)
+        self._paint_hide_frames(p)
         self._paint_overlays(p, content=True)
         if self.show_after:
-            self._badge(p, tr("Rendering preview…"))
+            self._badge(p, tr("Making the picture…"))
 
     def _badge(self, p: QPainter, text: str) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)

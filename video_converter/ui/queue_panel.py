@@ -163,9 +163,9 @@ class QueuePanel(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         header = QHBoxLayout()
-        title = QLabel(tr("Export queue"))
-        title.setObjectName("heading")
-        self.summary = QLabel(tr("Nothing exported yet. Edits you export appear here."))
+        title = QLabel(tr("Exports"))
+        title.setObjectName("panelTitle")
+        self.summary = QLabel(tr("Nothing is exporting."))
         self.summary.setObjectName("muted")
         header.addWidget(title)
         header.addWidget(self.summary, 1)
@@ -216,6 +216,12 @@ class QueuePanel(QFrame):
         row.update_job(job)
         self._update_summary()
 
+    def wanted_height(self) -> int:
+        """High enough for what is in the list, up to seven rows."""
+        rows = list(self.rows.values())
+        each = max((row.sizeHint().height() for row in rows), default=40) + 2
+        return 76 + each * min(max(len(rows), 1), 7)
+
     def toggle_pause(self) -> None:
         if self.queue.paused:
             self.queue.resume()
@@ -240,7 +246,7 @@ class QueuePanel(QFrame):
         self.pause_button.setText(tr("Resume") if paused else tr("Pause"))
         self.pause_button.setEnabled(self.queue.busy)
         if not jobs:
-            self.summary.setText(tr("Nothing in the queue."))
+            self.summary.setText(tr("Nothing is exporting."))
             return
         waiting = sum(j.state is JobState.QUEUED for j in jobs)
         running = sum(j.state is JobState.RUNNING for j in jobs)

@@ -25,6 +25,7 @@ from .choices import (
     STABILIZE_LABELS,
 )
 from .editing import EditingMixin
+from .extras import HidePanel, SpeedPanel, TracksPanel, VoicePanel
 from .showing import ShowingMixin
 from ..parts import Flow, icon_button, segments
 from .widgets import Section, WheelGuard, _db_text
@@ -397,6 +398,21 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             self.fade_rows[label] = (
                 self.fade_section.grid.itemAtPosition(row_index, 0).widget(), holder)
 
+        # The lists: hidden areas, parts with their own speed, recordings, sound tracks
+        self.hide_section = Section(tr("Hide something"))
+        self.hides = HidePanel()
+        self.hide_section.grid.addWidget(self.hides, 0, 0, 1, 2)
+        self.part_speeds = SpeedPanel()
+        self.speed_section.grid.addWidget(self.part_speeds, 3, 0, 1, 2)
+        self.voice_section = Section(tr("Your voice"))
+        self.voices = VoicePanel()
+        self.voice_section.grid.addWidget(self.voices, 0, 0, 1, 2)
+        self.tracks_section = Section(tr("Sound of this file"))
+        self.tracks = TracksPanel()
+        self.tracks_section.grid.addWidget(self.tracks, 0, 0, 1, 2)
+        for rows in (self.hides, self.part_speeds, self.voices, self.tracks):
+            rows.edited.connect(lambda change, label, final: self._edit(change, label, final))
+
         # Text, logo and subtitles
         self.captions_section = Section(tr("Text and logo"))
         self.captions = CaptionsPanel()
@@ -677,17 +693,21 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.sections = [
             self.preset_section, self.output_section, self.frame_section, self.adjust_section,
             self.trim_section, self.speed_section, self.fade_section, self.captions_section,
-            self.subtitles_section, self.audio_section, self.quality_section
+            self.subtitles_section, self.audio_section, self.quality_section, self.hide_section,
+            self.voice_section, self.tracks_section
         ]
         self.all_sections = self.sections + [self.export_section]
         # One page for each tool: only one is shown. What is about the export itself, and the exact
         # times, are in windows of their own (see `export_options` and `times`).
         self.pages: dict[str, QWidget] = {}
-        for tool, sections in (("picture", (self.adjust_section, self.fade_section)),
-                               ("text", (self.captions_section, )), ("captions",
-                                                                     (self.subtitles_section, )),
-                               ("sound", (self.audio_section, )), ("speed",
-                                                                   (self.speed_section, ))):
+        tools = {
+            "picture": (self.adjust_section, self.hide_section, self.fade_section),
+            "text": (self.captions_section, ),
+            "captions": (self.subtitles_section, ),
+            "sound": (self.voice_section, self.audio_section, self.tracks_section),
+            "speed": (self.speed_section, ),
+        }
+        for tool, sections in tools.items():
             page = self.pages[tool] = self._page(sections)
             layout.addWidget(page)
         layout.addStretch(1)

@@ -9,9 +9,10 @@ from typing import Optional
 from PySide6.QtCore import QByteArray
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from ... import APP_NAME, i18n, updates
+from ... import APP_NAME, autoupdate, i18n, updates
 from ...i18n import tr
 from .. import language, theme
+from .windows import GPU_KEY
 
 
 class PreferencesMixin:
@@ -95,7 +96,7 @@ class PreferencesMixin:
         geometry = self._saved_bytes("geometry")
         if geometry is not None:
             self.restoreGeometry(geometry)
-        for key, splitter in (("splitTop", self.top_split), ("splitMain", self.main_split)):
+        for key, splitter in (("split4Top", self.top_split), ("split4Main", self.main_split)):
             state = self._saved_bytes(key)
             if state is not None:
                 splitter.restoreState(state)
@@ -106,13 +107,14 @@ class PreferencesMixin:
             self.user_presets = presets if isinstance(presets, dict) else {}
         except ValueError:
             self.user_presets = {}
-        self.inspector.set_presets(self.user_presets)
         self.show_projects = self._saved_bool("showProjects", True)
         self.show_projects_action.setChecked(self.show_projects)
         self.smooth_previews = self._saved_bool("smoothPreviews", True)
         self.smooth_action.setChecked(self.smooth_previews)
         self.check_updates = self._saved_bool(updates.ENABLED_KEY, True)
         self.updates_action.setChecked(self.check_updates)
+        self.gpu_action.setChecked(self._saved_bool(GPU_KEY, True))
+        self.auto_update_action.setChecked(self._saved_bool(autoupdate.AUTO_KEY, True))
         self._show_output_folder()
         self.refresh_icons()
 
@@ -139,8 +141,8 @@ class PreferencesMixin:
 
     def _save_preferences(self) -> None:
         self.store.setValue("geometry", self.saveGeometry())
-        self.store.setValue("splitTop", self.top_split.saveState())
-        self.store.setValue("splitMain", self.main_split.saveState())
+        self.store.setValue("split4Top", self.top_split.saveState())
+        self.store.setValue("split4Main", self.main_split.saveState())
         self.store.setValue("outputDir", str(self.output_dir) if self.output_dir else "")
         self.store.setValue("presets", json.dumps(self.user_presets))
         self.store.setValue(
@@ -149,9 +151,14 @@ class PreferencesMixin:
         self.store.setValue(updates.ENABLED_KEY, self.check_updates)
 
     def toggle_theme(self) -> None:
-        # the button is an explicit choice
-        self.theme_choice = "light" if self.theme_mode == "dark" else "dark"
-        self.theme_mode = theme.apply_theme(QApplication.instance(), self.theme_choice)
+        self.set_theme_choice("light" if self.theme_mode == "dark" else "dark")
+
+    def set_theme_choice(self, choice: str) -> None:
+        """"system", "dark" or "light"."""
+        self.theme_choice = choice
+        self.store.setValue("theme", choice)
+        self.theme_mode = theme.apply_theme(QApplication.instance(), choice)
+        self.timeline._layer = None
         self.refresh_icons()
         for widget in (self.view, self.timeline):
             widget.update()

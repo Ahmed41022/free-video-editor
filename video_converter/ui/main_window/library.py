@@ -7,18 +7,19 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QFileDialog, QListWidgetItem, QMenu
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QImage, QImageReader, QPixmap
+from PySide6.QtWidgets import QFileDialog, QListWidgetItem, QMenu, QMessageBox
 
 from ...core import (
-    AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, ConversionCancelled, MediaInfo, format_time, is_media_file,
+    probe_media, AUDIO_EXTENSIONS, PHOTO_EXTENSIONS, PHOTO_LENGTH, VIDEO_EXTENSIONS,
+    ConversionCancelled, MediaInfo, format_time, is_media_file, is_photo_file,
 )
 from ...folders import find_media
 from ...i18n import isolate, join_parts, ntr, tr
 from ...media import ReadTimeout, extract_thumbnails, extract_waveform, probe_file
-from ...project import OUTPUT_AUDIO, describe
-from .. import icons
+from ...project import OUTPUT_AUDIO
+from ...timing import output_duration, removed_parts
 from ..folder_dialog import FolderDialog
 from .commands import RemoveFilesCommand
 from .graphics import GPU_SEARCH_DELAY_MS
@@ -26,27 +27,27 @@ from .items import MediaItem
 
 log = logging.getLogger(__name__)
 
-FILE_FILTER = "Videos and audio ({});;All files (*.*)".format(
-    " ".join(f"*{ext}"
-             for ext in VIDEO_EXTENSIONS + AUDIO_EXTENSIONS))  # the English one; see file_filter()
+ALL_EXTENSIONS = VIDEO_EXTENSIONS + PHOTO_EXTENSIONS + AUDIO_EXTENSIONS
 
 
 def file_filter() -> str:
     """The Add files dialog's filter, in the user's language."""
-    patterns = " ".join(f"*{ext}" for ext in VIDEO_EXTENSIONS + AUDIO_EXTENSIONS)
-    return tr("Videos and audio ({patterns})", patterns=patterns) + ";;" + tr("All files (*.*)")
+    patterns = " ".join(f"*{ext}" for ext in ALL_EXTENSIONS)
+    return tr("Videos, photos and sound ({patterns})",
+              patterns=patterns) + ";;" + tr("All files (*.*)")
 
 
 class LibraryMixin:
     """Adding, removing and loading files."""
 
-    def choose_files(self) -> None:
+    def choose_files(self) -> int:
+        """Ask for files and add them. Returns how many were new."""
         last = self._saved_text("lastDir")
-        names, _ = QFileDialog.getOpenFileNames(
-            self, tr("Add videos or audio"), last, file_filter())
+        names, _ = QFileDialog.getOpenFileNames(self, tr("Add files"), last, file_filter())
         if names:
             self.store.setValue("lastDir", str(Path(names[0]).parent))
-            self.add_paths([Path(n) for n in names])
+            return self.add_paths([Path(n) for n in names])
+        return 0
 
     def choose_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(
@@ -76,7 +77,9 @@ class LibraryMixin:
             if path.is_dir():
                 files.extend(find_media(path).files)
             elif path.is_file():
-                (files if is_media_file(path) else skipped).append(path)
+                known_kind = is_media_file(path) or is_photo_file(path)
+                (files if known_kind else skipped).append(path)
+        files = self._with_photos(files)
         known = {
             item.resolved
             for item in self.items
@@ -93,7 +96,8 @@ class LibraryMixin:
         if skipped:
             names = ", ".join(isolate(p.name) for p in skipped[:3])
             more = " " + tr("and {n} more", n=len(skipped) - 3) if len(skipped) > 3 else ""
-            note = tr("Skipped, not video or audio: {names}{more}", names=names, more=more)
+            note = tr(
+                "Skipped, not a video, photo or sound: {names}{more}", names=names, more=more)
         if added:
             self.show_editor()  # files added on the home page are worked on in the editor
             self._mark_dirty()
@@ -101,18 +105,53 @@ class LibraryMixin:
             self.statusBar().showMessage(
                 " ".join(filter(None, [ntr(added, "Added {n} file.", "Added {n} files."), note])),
                 8000 if note else 4000)
+            self._show_files_label()
             if self.current is None:
                 self.media_list.setCurrentRow(len(self.items) - added)
+            if added > 1 and not self.one_video:
+                self.select_all_files()  # what comes in together is changed together
         elif skipped:
             self.statusBar().showMessage(note, 8000)
         elif paths:
             self.statusBar().showMessage(tr("No new video or audio files there."), 4000)
         return added
 
+    def _with_photos(self, files: list[Path]) -> list[Path]:
+        """Photos are only good in one video: turn that on for them, after asking when videos that
+        are separate now would become part of it. Returns the files to add."""
+        photos = [path for path in files if is_photo_file(path)]
+        if not photos or self.one_video:
+            return files
+        if self.items:
+            box = QMessageBox(
+                QMessageBox.Icon.Question, tr("Photos"),
+                tr("Photos go in one video. Make one video from all your files?"), parent=self)
+            box.setInformativeText(
+                tr(
+                    "They play one after the other. You can go back to separate files at any time."
+                ))
+            yes = box.addButton(tr("One video"), QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(tr("Leave the photos out"), QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            agreed = box.clickedButton() is yes
+            box.deleteLater()
+            if not agreed:
+                return [path for path in files if path not in photos]
+        self.set_one_video(True)
+        return files
+
+    def _media_item(self, list_item: Optional[QListWidgetItem]) -> Optional[MediaItem]:
+        """The file of a line in the list."""
+        if list_item is None:
+            return None
+        key = list_item.data(Qt.ItemDataRole.UserRole)
+        return next((item for item in self.items if id(item) == key), None)
+
     def _add_item(self, item: MediaItem) -> None:
         """Put `item` at the end of the list and start reading the file (the one way a file is
         added, whether it was chosen or comes back with a project)."""
-        item.list_item = QListWidgetItem(icons.icon("film", size=48), "")
+        item.list_item = QListWidgetItem()
+        item.settings.edit.use_gpu = item.settings.edit.use_gpu and self.gpu_action.isChecked()
         self._show_item_text(item)
         item.list_item.setData(Qt.ItemDataRole.UserRole, id(item))
         self.items.append(item)
@@ -121,17 +160,15 @@ class LibraryMixin:
 
     def _update_list_actions(self) -> None:
         """Enable the buttons that work on the whole list."""
-        self.export_all_button.setEnabled(bool(self.items))
-        self.join_button.setEnabled(len(self.items) > 1)
+        self._show_files_label()
+        if self.one_video and len(self.items) < 2:
+            self.set_one_video(False)
+        self.whole_bar.setVisible(self.one_video)
         self._gate_for_home()
 
     def _item_at(self, row: int) -> Optional[MediaItem]:
         """The file shown in list row `row` (the list can be reordered by dragging)."""
-        list_item = self.media_list.item(row)
-        if list_item is None:
-            return None
-        key = list_item.data(Qt.ItemDataRole.UserRole)
-        return next((item for item in self.items if id(item) == key), None)
+        return self._media_item(self.media_list.item(row))
 
     def _rows_moved(self, *_args) -> None:
         """Keep `items` in the same order as the list after a drag."""
@@ -139,6 +176,8 @@ class LibraryMixin:
         if all(moved) and len(moved) == len(self.items):
             self.items = moved
             self._mark_dirty()
+            self.media_list.viewport().update()
+            self.whole_changed()
 
     def remove_selected(self) -> None:
         """Take the selected files (or the current one) out of the list. It is an undoable step, so
@@ -187,47 +226,88 @@ class LibraryMixin:
             self.media_list.setCurrentRow(self.items.index(item))
 
     def _media_menu(self, point) -> None:
-        if self.media_list.itemAt(point) is None:
+        clicked = self._media_item(self.media_list.itemAt(point))
+        if clicked is None:
             return
-        menu = QMenu(self)
-        menu.addAction(tr("Export"), self.export_current)
-        many = len(self.media_list.selectedItems()) > 1
-        join = menu.addAction(
-            tr("Join the selected files into one") if many else tr("Join all files into one"),
-            self.join_clips)
-        join.setEnabled(len(self.items) > 1)
-        menu.addAction(tr("Remove from list"), self.remove_selected)
-        clicked = next(
-            (item for item in self.items if item.list_item is self.media_list.itemAt(point)), None)
-        if clicked is not None:
-            menu.addSeparator()
-            as_is = menu.addAction(tr("Play this file as it is"))
-            as_is.setCheckable(True)
-            as_is.setChecked(clicked.play_original)
-            as_is.setEnabled(self.smooth_previews)
-            as_is.setToolTip(self.as_is_action.toolTip())
-            as_is.toggled.connect(lambda on, item=clicked: self.set_play_original(item, on))
+        menu = self.media_menu(clicked)
         menu.exec(self.media_list.mapToGlobal(point))
+        menu.deleteLater()
 
-    def _item_text(self, item: MediaItem) -> str:
-        if item.error:
-            # no summary of settings it can't be exported with
-            return f"{isolate(item.path.name)}\n{item.error}"
-        if item.loading or item.info is None:
-            meta = tr("Loading…")
-        else:
-            info = item.info
-            size = f"{info.width}×{info.height}" if info.has_video else tr("audio only")
-            meta = join_parts([format_time(info.duration or 0), size])
-        return (
-            f"{isolate(item.path.name)}\n{meta}\n"
-            f"{describe(item.settings, item.info.duration if item.info else None)}")
+    def media_menu(self, clicked: MediaItem) -> QMenu:
+        """What can be done with a file of the list."""
+        menu = QMenu(self)
+        menu.addAction(tr("Export…"), lambda: self.open_export())
+        if len(self.items) > 1:
+            menu.addAction(tr("Select all"), self.select_all_files)
+            menu.addAction(
+                tr("Copy this file's edits to the others"),
+                lambda: self.copy_settings_to_selected(clicked))
+        if self.one_video and self.items.index(clicked) > 0:
+            self.transition_menu(clicked, menu.addMenu(tr("Transition")))
+        menu.addSeparator()
+        as_is = menu.addAction(tr("Play this file as it is"))
+        as_is.setCheckable(True)
+        as_is.setChecked(clicked.play_original)
+        as_is.setEnabled(self.smooth_previews)
+        as_is.setToolTip(self.as_is_action.toolTip())
+        as_is.toggled.connect(lambda on: self.set_play_original(clicked, on))
+        menu.addAction(tr("Show in folder"), lambda: self._open_folder(clicked.path))
+        menu.addSeparator()
+        menu.addAction(tr("Remove from list"), self.remove_selected)
+        return menu
+
+    def _transition_pressed(self, item: MediaItem, where) -> None:
+        menu = self.transition_menu(item)
+        menu.exec(where)
+        menu.deleteLater()
+
+    def _open_folder(self, path: Path) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
     def _show_item_text(self, item: MediaItem) -> None:
-        # The summary line is often cut short in the list, so the tooltip repeats it in full.
-        text = self._item_text(item)
-        item.list_item.setText(text)
-        item.list_item.setToolTip(f"{item.path}\n{text.splitlines()[-1]}")
+        """What the list says about a file: its length, and what was changed."""
+        info, edit = item.info, item.settings.edit
+        item.length_text = ""
+        if item.error:
+            item.note = item.error
+        elif item.loading or info is None:
+            item.note = tr("Loading…")
+        else:
+            length = output_duration(
+                edit.segments(info.duration), edit.speed) if info.duration else None
+            item.length_text = format_time(length or 0.0).split(".")[0]
+            item.note = self._what_changed(item)
+        text = f"{item.path.stem}. {item.note}"
+        item.list_item.setData(Qt.ItemDataRole.AccessibleTextRole, text)
+        item.list_item.setToolTip(f"{item.path}\n{item.note}")
+        self.media_list.viewport().update()
+
+    def _what_changed(self, item: MediaItem) -> str:
+        """A few words about a file's edits, or its size when there are none."""
+        edit, info = item.settings.edit, item.info
+        words = []
+        if info.still:
+            return tr("Photo")
+        if edit.aspect and info.has_video:
+            words.append(isolate("{}:{}".format(*edit.aspect)))
+        cuts = len(removed_parts(edit.keep, info.duration))
+        if cuts:
+            words.append(ntr(cuts, "{n} cut", "{n} cuts"))
+        if edit.start is not None or edit.end is not None:
+            words.append(tr("trimmed"))
+        if edit.speed != 1.0 or edit.speeds:
+            words.append(tr("speed"))
+        if edit.texts or edit.subtitles.file:
+            words.append(tr("text"))
+        if edit.hides:
+            words.append(tr("hidden"))
+        if edit.mute:
+            words.append(tr("no sound"))
+        if words:
+            return join_parts(words)
+        if not info.has_video:
+            return tr("Sound only")
+        return isolate(f"{info.width} × {info.height}")
 
     def _thumb_folder(self, item: MediaItem) -> Path:
         """Where `item`'s thumbnails are kept: a folder of its own, named by numbers that are never
@@ -249,6 +329,8 @@ class LibraryMixin:
                 # project), marked, so it isn't lost when the project is saved again.
                 item.missing = True
                 item.error = tr("File not found: it was moved or deleted")
+            elif is_photo_file(item.path):
+                info = probe_media(self.ffmpeg, item.path)
             else:
                 info = probe_file(self.ffmpeg, item.path, self.procs)
         except ConversionCancelled:  # the window is closing
@@ -342,7 +424,9 @@ class LibraryMixin:
             item.error = tr("Not a video or audio file")
         if not info.has_video and info.has_audio:
             item.settings.output = OUTPUT_AUDIO
-        item.thumbs_loading = bool(info.has_video and info.duration)
+        if info.still:
+            self._photo_loaded(item)
+        item.thumbs_loading = bool(info.has_video and info.duration and not info.still)
         item.wave_loading = info.has_audio
         if item.list_item is not None:
             self._show_item_text(item)
@@ -352,6 +436,25 @@ class LibraryMixin:
             self.select(item, reload=False)
         self._read_extras(item)
 
+    def _photo_loaded(self, item: MediaItem) -> None:
+        """A photo: shown for 5 seconds unless the work says otherwise, and its own thumbnail."""
+        edit = item.settings.edit
+        if edit.end is None or edit.end > PHOTO_LENGTH:
+            edit.start, edit.end = None, 5.0
+        picture = self._photo_picture(item.path, 480)
+        if not picture.isNull():
+            item.thumbs = [QPixmap.fromImage(picture)]
+
+    @staticmethod
+    def _photo_picture(path: Path, longest: int) -> QImage:
+        """A photo, turned upright and no bigger than it has to be."""
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if size.isValid() and max(size.width(), size.height()) > longest:
+            reader.setScaledSize(size.scaled(longest, longest, Qt.AspectRatioMode.KeepAspectRatio))
+        return reader.read()
+
     def _on_thumbs_read(self, item: MediaItem, thumbs: list[Path]) -> None:
         if self.closed or item not in self.items:
             self._remove_folder(self._thumb_folder(item))
@@ -360,14 +463,13 @@ class LibraryMixin:
         item.thumbs = [QPixmap(str(p)) for p in thumbs]
         item.thumb_paths = list(thumbs)
         self._thumbnails_ready(item)
-        if item.thumbs and item.list_item is not None:
-            item.list_item.setIcon(item.thumbs[len(item.thumbs) // 2])
-        if item is self.current:
+        self.media_list.viewport().update()
+        if item is self.current and not self.whole:
             self.timeline.setThumbnails(item.thumbs)
 
     def _on_wave_read(self, item: MediaItem, wave: list[float]) -> None:
         if self.closed:
             return
         item.waveform, item.wave_loading = wave, False
-        if item is self.current:
+        if item is self.current and not self.whole:
             self.timeline.setWaveform(wave)

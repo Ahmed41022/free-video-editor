@@ -137,6 +137,10 @@ class ShowingMixin:
             for widget in self.fade_rows["Picture"]:
                 widget.setVisible(video)
             self.captions.set_edit(edit)
+            for rows in (self.hides, self.part_speeds, self.voices, self.tracks):
+                rows.set_edit(edit)
+            self.hide_section.setVisible(video)
+            self.voice_section.setVisible(True)
             self.mute_box.setChecked(edit.mute)
             self.mp3_box.setCurrentIndex(max(self.mp3_box.findData(settings.audio_quality), 0))
             self._show_sound(settings)

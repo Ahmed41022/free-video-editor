@@ -30,11 +30,16 @@ class Destination:
 
 def _video(**changes) -> dict:
     """The export's settings: a good H.264 video of the source's size, with `changes`."""
-    return {
-        **dict(
-            resolution=None, crf=VIDEO_QUALITY["Balanced"], frame_rate=None, video_format="mp4", target_mb=0.0, gif_fps=GIF_FPS, gif_width=GIF_WIDTH),
-        **changes
+    plain = {
+        "resolution": None,
+        "crf": VIDEO_QUALITY["Balanced"],
+        "frame_rate": None,
+        "video_format": "mp4",
+        "target_mb": 0.0,
+        "gif_fps": GIF_FPS,
+        "gif_width": GIF_WIDTH
     }
+    return {**plain, **changes}
 
 
 DESTINATIONS = (

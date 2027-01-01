@@ -7,8 +7,8 @@ from typing import Optional
 from ...captions import Logo
 from ...core import format_time
 from ...i18n import isolate, tr
-from ...project import OUTPUT_VIDEO
-from ...timing import output_spans_to_source, source_to_output
+from ...project import OUTPUT_VIDEO, ClipSettings
+from ...timing import output_spans_to_source, output_to_source, source_to_output
 from ...video import (
     fit_summary, format_warning, frame_rate_hint, plan_geometry, reverse_memory, reverse_warning,
 )
@@ -20,18 +20,26 @@ class SelectionMixin:
 
     def select(self, item: Optional[MediaItem], reload: bool = True) -> None:
         changed = item is not self.current
+        if changed and self.whole:
+            self.stop_whole()
+        if changed and self.recorder is not None:
+            self.stop_recording()
         self.current = item
         if changed:
             self._mark_dirty()  # the selected file is part of what a project keeps
         has_file = item is not None
         for widget in (self.back_button, self.play_button, self.forward_button, self.in_button,
-                       self.out_button, self.split_button, self.cut_button, self.compare_button):
+                       self.out_button, self.split_button, self.cut_button, self.compare_button,
+                       self.more_button, self.zoom_in_button, self.zoom_out_button,
+                       self.zoom_fit_button):
             widget.setEnabled(has_file)
         self._show_export_state(item)
         self.remove_action.setEnabled(has_file)
         self.frame_action.setEnabled(False)  # until the file's details say it has a picture
         self._update_list_actions()
         self._sync_as_is_action()
+        self._selection_changed()
+        self._play_voices()
         if changed:
             # Don't keep a queue of big copies for files the user has already moved on from. A copy
             # that has started is only paused (see _apply_copy_priorities): it carries on later.
@@ -41,11 +49,12 @@ class SelectionMixin:
             self._apply_copy_priorities()
             self.player.load(None)
             self._update_preview_status()
-            self.view.clear(tr("Drop videos here, or click Add files"))
+            self.view.clear(tr("Drop videos here, or press Add"))
             self.timeline.clear()
             self.inspector.set_settings(None, None)
             self.inspector.set_reverse_warning("")
             self.inspector.set_frame_rate_hint("")
+            self._show_photo_controls(None)
             self._update_title()
             self._gate_for_home()
             return
@@ -55,6 +64,9 @@ class SelectionMixin:
             self.compare_button.setChecked(False)
             self._begin_playback(item)
         info = item.info
+        if self.whole:
+            self._show_settings(item)
+            return
         self.timeline.setDuration(info.duration or 0.0 if info else 0.0)
         self.time_label.setText(
             f"{format_time(self.player.position)} / "
@@ -66,20 +78,34 @@ class SelectionMixin:
         self._show_settings(item)
         self._prepare_preview_copy(item)
         self._gate_for_home()
-        if self._pending_feature:
-            self._apply_pending_feature()
+        self._run_pending_job()
 
     def _show_export_state(self, item: Optional[MediaItem]) -> None:
         """Export is off for no file and for a file that couldn't be read, and its tooltip says
         why."""
         broken = item is not None and bool(item.error)
-        self.export_button.setEnabled(item is not None and not broken)
+        self.export_button.setEnabled(item is not None and (not broken or len(self.items) > 1))
         self.export_button.setToolTip(
             tr("Can't export {name}: {error}", name=isolate(item.path.name), error=item.error
-               ) if broken else tr("Export the selected file (Ctrl+E)"))
+               ) if broken else tr("Choose where the video is going (Ctrl+E)"))
 
-    def _show_settings(self, item: MediaItem) -> None:
-        settings, info = item.settings, item.info
+    def _show_photo_controls(self, item: Optional[MediaItem]) -> None:
+        """A photo is shown for a time; a video is cut."""
+        still = bool(item is not None and item.info is not None and item.info.still)
+        for widget in (self.photo_label, self.photo_box):
+            widget.setVisible(still)
+        for widget in (self.split_button, self.cut_button, self.in_button, self.out_button,
+                       self.more_button):
+            widget.setVisible(not still)
+        if still:
+            self._showing_photo = True
+            self.photo_box.setValue(item.settings.edit.end or item.info.duration)
+            self._showing_photo = False
+
+    def _show_export_options(self, item: MediaItem, settings: ClipSettings) -> None:
+        """The panel's export options (and every other control) for `settings`."""
+        info = item.info
+        self.inspector.tracks.set_available(info.sound_tracks if info else 0)
         self.inspector.set_settings(settings, info.duration if info else None)
         self.inspector.set_has_picture(info is None or info.has_video or not info.has_audio)
         edit = settings.edit
@@ -90,19 +116,35 @@ class SelectionMixin:
         self.inspector.set_frame_rate_hint(
             frame_rate_hint(info) if info and edit.frame_rate is None else "")
         has_picture = bool(info and info.has_video)
-        self.frame_action.setEnabled(has_picture)
         self.inspector.set_size_note(
             *(fit_summary(edit, info) if has_picture and video_out else ("", False)))
         self.inspector.set_format_warning(
             format_warning(edit, info) if has_picture and video_out else "")
+
+    def _show_settings(self, item: MediaItem) -> None:
+        if self.export_window is not None:
+            return  # it shows its own; they are shown again when it closes
+        settings, info = item.settings, item.info
+        self._show_export_options(item, settings)
+        self._show_photo_controls(item)
+        edit = settings.edit
+        video_out = settings.output == OUTPUT_VIDEO
+        self.frame_action.setEnabled(bool(info and info.has_video))
+        if self.whole:  # the picture and the timeline are the whole video's
+            return
         self.timeline.setTrim(edit.start, edit.end)
         self.timeline.setKeep(edit.keep)
+        self.timeline.setSpeeds(edit.speeds)
+        end = info.duration if info and info.duration else 0.0
+        self.timeline.setLanes(
+            [(h.start, end if h.end is None else h.end) for h in edit.hides],
+            self._voice_spans(item))
         self.player.set_segments(edit.segments(info.duration if info else None))
         self.player.set_rate(edit.speed)
         self.compare_button.setEnabled(video_out and bool(info and info.has_video))
         if info is None or not info.has_video:
             self.view.set_crop(None, 1.0)
-            self.view.set_overlays([], Logo(), None, None)
+            self._clear_overlays()
             self.timeline.setTexts([])
             return
         self.view.set_orientation(
@@ -112,9 +154,29 @@ class SelectionMixin:
             self.view.set_crop((geometry.width, geometry.height, *geometry.crop), edit.zoom)
         else:
             self.view.set_crop(None, edit.zoom)
+        self.view.set_hides(edit.hides if video_out else [], self.player.position)
         self._show_overlays(item)
         if self.compare_button.isChecked():
             self._after_timer.start()
+
+    def _clear_overlays(self) -> None:
+        self.view.set_overlays([], Logo(), None, None)
+        self.view.set_hides([], 0.0)
+
+    def _voice_spans(self, item: MediaItem) -> list:
+        """Where the recordings start, on the source's timeline (how long they are isn't known
+        here: a short mark shows the place)."""
+        edit, info = item.settings.edit, item.info
+        if not edit.voices or info is None or not info.duration or self.one_video:
+            return []
+        segments = edit.segments(info.duration)
+        starts = [
+            output_to_source(clip.at, segments, edit.speed, edit.reverse) for clip in edit.voices
+        ]
+        return [
+            (t, min(t + info.duration * 0.01 + 0.3, info.duration)) for t in starts
+            if t is not None
+        ]
 
     def _overlay_time(self, item: MediaItem) -> Optional[float]:
         """Where the playhead is on the export's timeline, or None when it is on a part that is cut
@@ -129,7 +191,7 @@ class SelectionMixin:
         """Hand the texts and the logo to the preview, and the texts' times to the timeline."""
         edit, info = item.settings.edit, item.info
         if item.settings.output != OUTPUT_VIDEO:
-            self.view.set_overlays([], Logo(), None, None)
+            self._clear_overlays()
             self.timeline.setTexts([])
             return
         geometry = plan_geometry(info.width, info.height, edit)

@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget,
+)
 
 from ..i18n import tr
 from . import icons

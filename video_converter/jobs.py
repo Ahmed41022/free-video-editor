@@ -15,11 +15,12 @@ from typing import Callable, Optional
 
 from .core import (
     ConversionCancelled, ConversionError, ConversionJob, MediaInfo, PausableEvent, convert,
-    total_memory,
+    total_memory, output_path_for,
 )
 from .gpu import choose_encoder, known_encoder
 from .i18n import N_, tr
 from .project import OUTPUT_AUDIO, ClipSettings, describe, describe_join, output_file_for
+from .video.quick import quick_trim
 from .video import (
     DEFAULT_FPS, JoinJob, JoinPart, VideoEdit, VideoJob, convert_video, join_clips, reverse_memory,
 )
@@ -73,6 +74,7 @@ class Job:
     paused_at: Optional[float] = None  # while it is paused: since when
     paused_seconds: float = 0.0  # how long it was paused before that
     cancel_event: PausableEvent = field(default_factory=PausableEvent, repr=False)
+    quick: bool = False  # copy the kept parts, without encoding them again (see video/quick.py)
     # Set for a joined export: every clip in order, starting with `source`.
     clips: list[Clip] = field(default_factory=list)
 
@@ -84,6 +86,8 @@ class Job:
 
     @property
     def summary(self) -> str:
+        if self.quick:
+            return tr("Cut without encoding again")
         return describe_join(self.settings, len(self.clips)) if self.clips else describe(
             self.settings, self.info.duration if self.info else None)
 
@@ -146,8 +150,14 @@ def run_job(ffmpeg: str, job: Job, on_progress: Callable[[float], None]) -> Path
         encoder = None if join.audio_only else choose_encoder(
             ffmpeg, job.settings.edit.use_gpu, hardware_codec(job.settings.edit))
         return join_clips(ffmpeg, join, on_progress, job.cancel_event, encoder, note)
-    output = output_file_for(job.source, job.settings, job.output_dir)
     edit = job.settings.edit
+    if job.quick:
+        output = output_path_for(
+            job.source, job.output_dir, suffix=job.source.suffix.lower(), name_tag=" (cut)")
+        return quick_trim(
+            ffmpeg, job.source, output, edit, on_progress, job.cancel_event, job.info,
+            overwrite=False)
+    output = output_file_for(job.source, job.settings, job.output_dir)
     if job.settings.output == OUTPUT_AUDIO:
         audio = ConversionJob(
             job.source, output, job.settings.audio_quality, edit.start, edit.end, edit.keep,
@@ -183,8 +193,8 @@ def can_pair(ffmpeg: str, job: Job) -> bool:
     passes on the processor stays alone. (Quick: the queue asks with its lock held.)"""
     edit = job.settings.edit
     return (
-        not job.clips and job.settings.output != OUTPUT_AUDIO and edit.use_gpu and not edit.reverse
-        and edit.stabilize == "off"
+        not job.clips and not job.quick and job.settings.output != OUTPUT_AUDIO and edit.use_gpu
+        and not edit.reverse and edit.stabilize == "off"
         and (known_encoder(ffmpeg, hardware_codec(edit)) or "").endswith("_nvenc"))
 
 

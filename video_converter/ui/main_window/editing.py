@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from typing import Optional
 
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
 
+from ...core import format_time
 from ...i18n import ntr, tr, trc
-from ...project import OUTPUT_AUDIO, ClipSettings, apply_to
-from ...timing import part_index, remove_part_at, restore_part_at, split_at
+from ...project import OUTPUT_AUDIO, ClipSettings
+from ...timing import (
+    cut_range, normalize_speeds, part_index, remove_part_at, removed_parts, restore_part_at,
+    split_at,
+)
+from ...video.hide import MAX_HIDES, SMALLEST_AREA, HideArea
+from ..inspector.extras import PART_SPEEDS
 from ..silence_dialog import SilenceDialog
 from .commands import SettingsCommand
 from .items import MediaItem
@@ -27,13 +34,16 @@ class EditingMixin:
             self._show_item_text(item)
         if item is self.current:
             self._show_settings(item)
+        self.whole_changed()
 
     def push_settings(self, new: ClipSettings, label: str, final: bool = True) -> None:
         item = self.current
         if item is None or new == item.settings and final and not self.merge_open:
             return
         self.undo_stack.push(
-            SettingsCommand(self, item, item.settings, new, label, mergeable=True))
+            SettingsCommand(
+                self, item, item.settings, new, label, mergeable=True,
+                others=self._others_for(item.settings, new)))
         self.merge_open = not final
 
     def _edit_finished(self) -> None:
@@ -42,6 +52,9 @@ class EditingMixin:
             self._after_timer.start()
 
     def _inspector_edited(self, new: ClipSettings, label: str, final: bool) -> None:
+        if self.export_window is not None:  # its options: nothing counts until Export is pressed
+            self._export_edited(new)
+            return
         self.push_settings(new, label, final)
 
     def _crop_moved(self, pos_x: float, pos_y: float) -> None:
@@ -53,6 +66,10 @@ class EditingMixin:
     def _overlay_picked(self, kind: str, index: int) -> None:
         if kind == "text":
             self.inspector.captions.select(index)
+            if self.tool != "text":
+                self.show_tool("text")
+        elif kind == "hide" and self.tool != "picture":
+            self.show_tool("picture")
 
     def _overlay_moved(self, kind: str, index: int, x: float, y: float) -> None:
         item = self.current
@@ -131,7 +148,7 @@ class EditingMixin:
             new_keep, label = remove_part_at(keep, t, duration), tr("Cut out part")
             problem = (
                 tr("This moment is already cut out.") if part_index(keep, t, duration) is None else
-                tr("Split the video first (S), then remove the part you don't want."))
+                tr("Drag over a part on the timeline to mark it, then cut it out."))
         elif action == "restore":
             new_keep, label, problem = restore_part_at(keep, t, duration), tr("Put back part"), ""
         else:
@@ -160,13 +177,20 @@ class EditingMixin:
         accepted = dialog.exec() == SilenceDialog.DialogCode.Accepted
         dialog.deleteLater()
         if accepted and item is self.current:
+            before = len(removed_parts(edit.keep, item.info.duration))
             new = item.settings.copy()
             new.edit.keep = dialog.keep
             self.push_settings(new, tr("Remove silences"))
+            count = len(removed_parts(dialog.keep, item.info.duration)) - before
+            if count > 0:
+                self.statusBar().showMessage(
+                    ntr(
+                        count, "Cut out {n} pause. Ctrl+Z puts it back.",
+                        "Cut out {n} pauses. Ctrl+Z puts them back."), 6000)
 
     def _timeline_menu(self, t: float, pos) -> None:
         item = self.current
-        if item is None or item.info is None or not item.info.duration:
+        if item is None or item.info is None or not item.info.duration or self.whole:
             return
         keep, duration = item.settings.edit.keep, item.info.duration
         menu = QMenu(self)
@@ -178,15 +202,167 @@ class EditingMixin:
             remove = menu.addAction(tr("Cut out this part"), lambda: self.cut_at("remove", t))
             remove.setEnabled(remove_part_at(keep, t, duration) != keep)
         menu.addSeparator()
+        menu.addAction(tr("Start here"), lambda: self.trim_at("start", t))
+        menu.addAction(tr("End here"), lambda: self.trim_at("end", t))
+        menu.addSeparator()
         restore = menu.addAction(tr("Put back all cut parts"), lambda: self.cut_at("restore_all"))
         restore.setEnabled(bool(keep))
         menu.exec(pos)
+
+    # ----- the marked part
+
+    def _mark_changed(self, mark) -> None:
+        self.edit_row.setCurrentWidget(self.mark_row if mark else self.cut_row)
+        if mark:
+            self.mark_label.setText(tr("{seconds} marked", seconds=format_time(mark[1] - mark[0])))
+            item = self.current
+            self.mark_hide_button.setVisible(bool(item and item.info and item.info.has_video))
+
+    def cut_out(self) -> None:
+        """Cut out the marked part, or the piece under the playhead."""
+        item, mark = self.current, self.timeline.mark
+        if mark is None:
+            self.cut_at("remove")
+            return
+        if item is None or item.info is None or not item.info.duration:
+            return
+        keep = cut_range(item.settings.edit.keep, *mark, item.info.duration)
+        self.timeline.set_mark(None)
+        if not keep:
+            self.statusBar().showMessage(tr("That would leave nothing of the video."), 4000)
+        elif keep != item.settings.edit.keep:
+            new = item.settings.copy()
+            new.edit.keep = keep
+            self.push_settings(new, tr("Cut out part"))
+
+    def keep_marked(self) -> None:
+        """Cut off everything before and after the marked part."""
+        item, mark = self.current, self.timeline.mark
+        if item is None or mark is None or item.info is None or not item.info.duration:
+            return
+        new = item.settings.copy()
+        new.edit.start = mark[0] if mark[0] > 0.05 else None
+        new.edit.end = mark[1] if mark[1] < item.info.duration - 0.05 else None
+        self.timeline.set_mark(None)
+        self.push_settings(new, tr("Keep only this"))
+
+    def speed_marked(self) -> None:
+        """Ask for the marked part's speed."""
+        mark = self.timeline.mark
+        if self.current is None or mark is None:
+            return
+        menu = QMenu(self)
+        for rate in PART_SPEEDS:
+            name = tr("{rate}× slower",
+                      rate=f"{1 / rate:g}") if rate < 1 and not (1 / rate) % 1 else f"{rate:g}×"
+            menu.addAction(name, lambda rate=rate: self.set_part_speed(mark, rate))
+        if any(a < mark[1] and b > mark[0] for a, b, _ in self.current.settings.edit.speeds):
+            menu.addSeparator()
+            menu.addAction(tr("Normal speed"), lambda: self.set_part_speed(mark, 1.0))
+        button = self.mark_speed_button
+        menu.exec(button.mapToGlobal(QPoint(0, button.height())))
+
+    def set_part_speed(self, mark: tuple[float, float], rate: float) -> None:
+        item = self.current
+        if item is None:
+            return
+        new = item.settings.copy()
+        speeds = []
+        for a, b, old in new.edit.speeds:  # what is left of the others around the new part
+            if a < mark[0]:
+                speeds.append((a, min(b, mark[0]), old))
+            if b > mark[1]:
+                speeds.append((max(a, mark[1]), b, old))
+        new.edit.speeds = normalize_speeds([*speeds, (*mark, rate)])
+        self.timeline.set_mark(None)
+        self.push_settings(new, tr("Speed of a part"))
+
+    # ----- hidden areas
+
+    def hide_marked(self) -> None:
+        """Hide a part of the picture: during the marked part, or all the time. It starts in the
+        middle of the picture, and is put in its place there."""
+        item, mark = self.current, self.timeline.mark
+        if item is None or item.info is None or not item.info.has_video or self.whole:
+            return
+        new = item.settings.copy()
+        if len(new.edit.hides) >= MAX_HIDES:
+            return
+        area = HideArea()
+        if mark is not None:
+            area.start, area.end = mark
+            self.timeline.set_mark(None)
+            self.player.seek(area.start)
+        new.edit.hides.append(area)
+        self.push_settings(new, tr("Hide something"))
+        self.show_tool("picture")
+        self._show_hide(len(new.edit.hides) - 1)
+        self.inspector.ensureWidgetVisible(self.inspector.hides, 0, 40)
+        self.statusBar().showMessage(
+            tr("Drag the box over what should be hidden, and its corners to change its size."),
+            6000)
+
+    def _show_hide(self, index: int) -> None:
+        item = self.current
+        if item is None or not 0 <= index < len(item.settings.edit.hides):
+            return
+        area = item.settings.edit.hides[index]
+        if not area.shown_at(self.player.position):
+            self.player.seek(area.start)
+        self.view.set_selected_overlay(("hide", index))
+
+    def _hide_moved(self, index: int, place) -> None:
+        item = self.current
+        if item is None or index >= len(item.settings.edit.hides):
+            return
+        new = item.settings.copy()
+        area = new.edit.hides[index]
+        area.x, area.y = round(max(place.x(), 0.0), 4), round(max(place.y(), 0.0), 4)
+        area.width = round(min(max(place.width(), SMALLEST_AREA), 1 - area.x), 4)
+        area.height = round(min(max(place.height(), SMALLEST_AREA), 1 - area.y), 4)
+        self.push_settings(new, tr("Move a hidden area"), final=False)
+
+    def _hide_time(self, index: int, which: str) -> None:
+        item = self.current
+        if item is None or index >= len(item.settings.edit.hides):
+            return
+        t, new = round(self.player.position, 3), item.settings.copy()
+        area = new.edit.hides[index]
+        if which == "start":
+            if area.end is not None and t >= area.end:
+                area.end = None
+            area.start = t
+        elif t <= area.start:
+            self.statusBar().showMessage(tr("The end has to come after the start."), 4000)
+            return
+        else:
+            area.end = t
+        self.push_settings(new, tr("Hide"))
+
+    # ----- photos
+
+    def _photo_time_changed(self, seconds: float) -> None:
+        item = self.current
+        if item is None or item.info is None or not item.info.still or self._showing_photo:
+            return
+        new = item.settings.copy()
+        new.edit.start, new.edit.end = None, round(seconds, 1)
+        self.push_settings(new, tr("Time of a photo"))
+
+    def clear_trim(self) -> None:
+        if self.current is not None:
+            new = self.current.settings.copy()
+            new.edit.start = new.edit.end = None
+            self.push_settings(new, tr("Clear trim"))
 
     def trim_at_playhead(self, which: str) -> None:
         item = self.current
         if item is None or item.info is None or not item.info.duration:
             return
-        t = self.player.position
+        self.trim_at(which, self.player.position)
+
+    def trim_at(self, which: str, t: float) -> None:
+        item = self.current
         new = item.settings.copy()
         start, end = new.edit.start, new.edit.end
         if which == "start":
@@ -203,40 +379,24 @@ class EditingMixin:
             new.edit.end = t if t < item.info.duration - 0.05 else None
         self.push_settings(new, tr("Trim"))
 
-    def apply_to_all(self) -> None:
-        source = self.current
-        if source is None or len(self.items) < 2:
-            self.statusBar().showMessage(
-                tr("Add more files to copy these settings to them."), 4000)
+    def save_preset(self, settings: Optional[ClipSettings] = None) -> None:
+        """Keep the export options as a destination of the user's own."""
+        settings = settings or (self.current.settings if self.current is not None else None)
+        if settings is None:
             return
-        self.undo_stack.beginMacro(tr("Apply to all files"))
-        for item in self.items:
-            if item is not source:
-                new = apply_to(item.settings, source.settings)
-                if item.info is not None and not item.info.has_video:
-                    new.output = OUTPUT_AUDIO
-                self.undo_stack.push(
-                    SettingsCommand(
-                        self, item, item.settings, new, tr("Apply to all"), False, reveal=False))
-        self.undo_stack.endMacro()
-        self.statusBar().showMessage(
-            ntr(
-                len(self.items) - 1, "Copied the settings to {n} other file.",
-                "Copied the settings to {n} other files."), 4000)
-
-    def save_preset(self) -> None:
-        if self.current is None:
-            return
-        name, ok = QInputDialog.getText(self, tr("Save preset"), tr("Name for these settings:"))
+        parent = self.export_window or self
+        name, ok = QInputDialog.getText(
+            parent, tr("Save as my own"), tr("Name for these options:"))
         name = name.strip()
         if ok and name:
             if name in self.user_presets and QMessageBox.question(
-                    self, tr("Save preset"), tr(
-                        "A preset called “{name}” already exists. Replace it?",
+                    parent, tr("Save as my own"), tr(
+                        "You already have one called “{name}”. Replace it?",
                         name=name), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
-            self.user_presets[name] = self.current.settings.to_dict()
+            self.user_presets[name] = settings.to_dict()
             self.inspector.set_presets(self.user_presets)
             self._save_preferences()
-            self.statusBar().showMessage(tr("Saved the preset “{name}”.", name=name), 4000)
+            self.statusBar().showMessage(
+                tr("Saved “{name}”. You find it under Export.", name=name), 4000)
