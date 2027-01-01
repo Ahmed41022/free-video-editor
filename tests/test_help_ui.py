@@ -227,15 +227,12 @@ class WindowTests(unittest.TestCase):
 
     def test_the_help_menu_has_its_entries(self):
         window = self.new_window()
-        menus = {
-            action.text().replace("&", ""): action.menu()
-            for action in window.menuBar().actions()
-        }
-        self.assertIn("Help", menus)
-        entries = [a.text() for a in menus["Help"].actions() if a.text()]
+        entries = [a.text() for a in window.help_menu.actions() if a.text()]
         self.assertEqual(
-            entries,
-            ["Open the log folder", "Report a problem…", "Check for updates", f"About {APP_NAME}"])
+            entries, [
+                "Keyboard shortcuts", "Open the log folder", "Report a problem…",
+                f"About {APP_NAME}"
+            ])
 
     def test_report_a_problem_opens_the_prefilled_issue_after_the_user_agrees(self):
         window = self.new_window(("h264_nvenc", ), name="NVIDIA")

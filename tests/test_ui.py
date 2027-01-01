@@ -461,6 +461,7 @@ class VideoViewTests(unittest.TestCase):
         self.view.set_frame(image)
         # 9:16 crop of a 1280x720 frame, centered
         self.view.set_crop((1280, 720, 404, 720, 438, 0), 1.0)
+        self.view.crop_tool = True  # the Shape tool is open
         self.view.show()
         self.moves, self.zooms = [], []
         self.view.cropMoved.connect(lambda x, y: self.moves.append((x, y)))
@@ -489,12 +490,22 @@ class VideoViewTests(unittest.TestCase):
         QTest.mouseMove(self.view, center - QPoint(1000, 0))
         self.assertEqual(self.moves[-1][0], 0.0)
 
-    def test_clicking_outside_the_box_moves_it_there(self):
+    def test_clicking_outside_the_box_plays_and_leaves_the_crop_alone(self):
+        plays = []
+        self.view.playRequested.connect(lambda: plays.append(1))
         frame = self.view.frame_rect()
         QTest.mouseClick(
             self.view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
             QPoint(int(frame.right()) - 3, int(frame.center().y())))
-        self.assertEqual(self.moves[-1][0], 1.0)
+        self.assertEqual((self.moves, plays), ([], [1]))
+
+    def test_the_crop_stays_put_while_another_tool_is_open(self):
+        self.view.crop_tool = False
+        center = self.view.crop_rect().center().toPoint()
+        QTest.mousePress(
+            self.view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center)
+        QTest.mouseMove(self.view, center + QPoint(60, 0))
+        self.assertEqual(self.moves, [])
 
     def test_dragging_a_corner_inward_zooms_in(self):
         corner = self.view.crop_rect().topRight().toPoint()
@@ -572,14 +583,6 @@ class InspectorTests(unittest.TestCase):
         self.inspector.set_settings(settings, 10.0)
         self.type_trim(self.inspector.end_edit, "4")  # end before start
         self.assertEqual(self.edits, [])
-
-    def test_builtin_preset(self):
-        index = self.inspector.preset_box.findText("Square post (1:1)")
-        self.inspector.preset_box.setCurrentIndex(index)
-        settings, label, _ = self.edits[-1]
-        self.assertEqual(settings.edit.aspect, (1, 1))
-        self.assertIn("Square", label)
-        self.assertEqual(self.inspector.preset_box.currentIndex(), 0)  # ready for the next pick
 
     def test_zoom_slider_drag_reports_one_final_edit(self):
         slider = self.inspector.zoom_slider
@@ -815,20 +818,6 @@ class FrameRateInspectorTests(unittest.TestCase):
         box.setCurrentIndex(1)
         self.assertEqual(self.edits[-1][0].edit.resolution, UP_TO_1080)
 
-    def test_the_play_on_phone_preset_is_first_and_sets_everything(self):
-        box = self.inspector.preset_box
-        self.assertEqual(box.itemText(1), self.PHONE)
-        settings = ClipSettings(edit=VideoEdit(aspect=(9, 16), mute=True, crf=28))
-        self.inspector.set_settings(settings, 10.0)
-        box.setCurrentIndex(1)
-        new, label, _ = self.edits[-1]
-        self.assertEqual(label, f"Preset: {self.PHONE}")
-        edit = new.edit
-        self.assertEqual(
-            (new.output, edit.aspect, edit.resolution, edit.frame_rate, edit.crf, edit.mute),
-            ("video", None, UP_TO_1080, 60, 18, False))
-        self.assertEqual(self.inspector.preset_box.currentIndex(), 0)
-
 
 class AdjustSectionTests(unittest.TestCase):
 
@@ -856,7 +845,7 @@ class AdjustSectionTests(unittest.TestCase):
         self.assertNotIn(True, [final for _, _, final in self.edits][:-1])
         self.assertAlmostEqual(self.edits[-1][0].edit.contrast, 1.5)
         self.inspector.set_settings(self.edits[-1][0], 10.0)
-        self.assertEqual(value_label.text(), "1.50")
+        self.assertEqual(value_label.text(), "+50")
 
     def test_every_slider_sets_its_own_field(self):
         from video_converter.video import ADJUSTMENTS
@@ -1511,7 +1500,6 @@ class MainWindowTests(unittest.TestCase):
         self.window.select_only_current()
         self.window.remove_selected()
         self.assertTrue(self.window.mode_bar.isHidden())
-        self.assertFalse(self.window.one_video)  # one file is not several in one
 
     def game_recording(self):
         """Make the open file look like a variable-rate game recording to the editor."""

@@ -32,10 +32,12 @@ DARK = {
     "danger": "#ff8585",
     "warning": "#f5b840",
     "success": "#4cc38a",
+    "hidden": "#c49bff",  # hidden areas on the timeline
     "video_bg": "#0c0d0f",
     "track": "#33363e",
     "selection": "#2b4170",
     "focus": "#ffffff",
+    "toast_link": "#1b47a8",  # on a message, which has the other theme's colors
 }
 LIGHT = {
     "window": "#f3f4f6",
@@ -57,10 +59,12 @@ LIGHT = {
     "danger": "#c62828",
     "warning": "#a86400",
     "success": "#177a48",
+    "hidden": "#7a3fc4",
     "video_bg": "#17181b",
     "track": "#cfd3db",
     "selection": "#cddcfb",
     "focus": "#1a1b1f",
+    "toast_link": "#a9c5ff",
 }
 
 _current = dict(DARK)
@@ -135,6 +139,8 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QPushButton#danger:hover {{ background: {c['hover']}; }}
         QPushButton#danger:disabled {{ color: {c['faint']}; background: transparent; }}
         QPushButton#status {{ background: {c['tint']}; color: {c['tint_text']}; }}
+        QPushButton#statusBad {{ background: {c['raised']}; color: {c['danger']};
+                                 border-color: {c['danger']}; }}
         QPushButton#chip {{ padding: 4px 8px; }}
         QPushButton#pill {{ border-radius: 18px; padding: 9px 16px; }}
         QPushButton#link {{ background: transparent; color: {c['tint_text']}; padding: 4px 6px; }}
@@ -168,7 +174,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
                                        padding: 3px 10px; }}
         QFrame#segments QPushButton:hover {{ background: {c['hover']}; }}
         QFrame#segments QPushButton:checked {{ background: {c['tint']}; color: {c['tint_text']};
-                                               border-color: transparent; }}
+                                               border-color: {c['accent']}; }}
         QFrame#segments QPushButton:focus {{ border-color: {c['focus']}; }}
 
         QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox, QComboBox {{
@@ -247,8 +253,11 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QLabel#error {{ color: {c['danger']}; }}
         QLabel#notice {{ background: {c['tint']}; color: {c['tint_text']}; border-radius: 8px;
                          padding: 7px 10px; }}
-        QLabel#toast {{ background: {c['text']}; color: {c['window']}; border-radius: 10px;
-                        border: 1px solid {c['muted']}; padding: 8px 15px; }}
+        QFrame#toast {{ background: {c['text']}; border-radius: 10px;
+                        border: 1px solid {c['muted']}; }}
+        QFrame#toast QLabel {{ color: {c['window']}; }}
+        QFrame#toast QPushButton {{ background: transparent; color: {c['toast_link']};
+                                    font-weight: 600; padding: 2px 8px; }}
         QFrame#panel, QWidget#panel {{ background: {c['panel']}; }}
         QFrame#section {{ background: transparent; border: none; }}
         QFrame#floating {{ background: {c['panel']}; border: 1px solid {c['border']};

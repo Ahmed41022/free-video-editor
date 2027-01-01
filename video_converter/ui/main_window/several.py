@@ -4,18 +4,20 @@ or all of them one video."""
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from typing import Optional
 
 from PySide6.QtCore import QItemSelectionModel
 
-from ...i18n import ntr, tr
+from ...i18n import join_parts, ntr, tr
 from ...project import FRAMING_FIELDS, OUTPUT_AUDIO, ClipSettings
-from .commands import SettingsCommand
+from .commands import ModeCommand, SettingsCommand
 from .items import MediaItem
 
 # What a change never takes to the other selected files: how each is framed and cut, and the words
 # that are only about one of them.
 OWN_FIELDS = (*FRAMING_FIELDS, "subtitles")
+STRIP_MIN, STRIP_MANY = 168, 244  # how narrow the list of files may be
 # In one video these belong to the whole of it, not to a clip: a change goes to every clip (the
 # export takes them from the first).
 WHOLE_FIELDS = (
@@ -95,11 +97,25 @@ class SeveralMixin:
 
     def _selection_changed(self) -> None:
         count = len(self.selected_items())
-        self.scope_bar.setVisible(count > 1)
+        self.scope_bar.setVisible(count > 1 and not self.whole)
         if count > 1:
             self.scope_label.setText(ntr(count, "Changing {n} file", "Changing {n} files"))
+            self.scope_label.setToolTip(
+                tr(
+                    "The look, the shape, the sound, the speed, texts and the logo change in all "
+                    "of them. Cuts, hidden areas, captions and recordings are only for the file "
+                    "on screen."))
+        self._show_mixed()
         self.select_all_button.setVisible(len(self.items) > 1 and count < len(self.items))
         self.media_list.viewport().update()
+
+    def _show_mixed(self) -> None:
+        """Say so where the selected files have different values."""
+        first, *others = self.selected_items() or [None]
+        self.inspector.show_mixed(
+            {name
+             for other in others
+             for name in changed_fields(first.settings, other.settings)} if others else set())
 
     def select_all_files(self) -> None:
         self.media_list.selectAll()
@@ -111,15 +127,81 @@ class SeveralMixin:
 
     def _show_files_label(self) -> None:
         count = len(self.items)
-        self.files_label.setText(ntr(count, "{n} file", "{n} files") if count else "")
+        broken = sum(bool(item.error) for item in self.items)
+        self.files_label.setText(
+            join_parts(
+                [
+                    ntr(count, "{n} file", "{n} files") if count else "",
+                    *([tr("{n} can't be read", n=broken)] if broken else [])
+                ]))
         self.mode_bar.setVisible(count > 1)
+        # Rows of many files need room for their names.
+        self.strip.setMinimumWidth(STRIP_MANY if self.media_list.compact else STRIP_MIN)
         self._selection_changed()
 
     # ----- one video
 
     def set_one_video(self, on: bool) -> None:
-        """All files as one video, in the order of the list, or each on its own again."""
+        """All files as one video, in the order of the list, or each on its own again: a step that
+        can be undone, because settings change with it."""
         on = bool(on)
+        if on == self.one_video:
+            (self.one_button if on else self.separate_button).setChecked(True)
+            return
+        changes = self._joining() if on else self._separating()
+        self.merge_open = False
+        self.undo_stack.push(
+            ModeCommand(self, on, changes,
+                        tr("One video") if on else tr("Separate files")))
+
+    def _joining(self) -> list:
+        """What changes when the files become one video: the settings of the whole are the current
+        file's, for every clip, and recordings keep the moment they were made for."""
+        source = self.current or (self.items[0] if self.items else None)
+        if source is None:
+            return []
+        lengths = self.whole_lengths()
+        voices, start = [], 0.0
+        for n, item in enumerate(self.items):
+            for clip in item.settings.edit.voices:
+                if lengths is not None:
+                    voices.append(replace(clip, at=round(clip.at + start, 2)))
+                elif item is source:
+                    voices.append(replace(clip))
+            start += lengths[n] if lengths is not None else 0.0
+        changes = []
+        for item in self.items:
+            new = item.settings.copy()
+            for name in WHOLE_FIELDS:
+                setattr(new.edit, name, copy.deepcopy(getattr(source.settings.edit, name)))
+            new.edit.voices = [replace(clip) for clip in voices]
+            if new != item.settings:
+                changes.append((item, item.settings.copy(), new))
+        return changes
+
+    def _separating(self) -> list:
+        """The other way: each recording goes to the clip it is heard over."""
+        lengths = self.whole_lengths()
+        voices = self.items[0].settings.edit.voices if self.items else []
+        changes, start = [], 0.0
+        for n, item in enumerate(self.items):
+            new = item.settings.copy()
+            if lengths is None:
+                new.edit.voices = [replace(clip) for clip in voices] if n == 0 else []
+            else:
+                end = start + lengths[n] if n + 1 < len(self.items) else float("inf")
+                new.edit.voices = [
+                    replace(clip, at=round(clip.at - start, 2)) for clip in voices
+                    if start <= clip.at < end
+                ]
+                start += lengths[n]
+            if new != item.settings:
+                changes.append((item, item.settings.copy(), new))
+        return changes
+
+    def use_mode(self, on: bool) -> None:
+        """Turn One video on or off, without touching the files' settings (the undo step, and
+        opening work, do that)."""
         (self.one_button if on else self.separate_button).setChecked(True)
         self.media_list.numbered = on
         self.media_list.viewport().update()
@@ -127,16 +209,20 @@ class SeveralMixin:
             return
         self.one_video = on
         self.stop_whole()
-        first = self.items[0] if self.items else None
-        if not on:
-            # The recordings were made over the whole video: they stay with its first clip.
-            for item in self.items:
-                if item is not first and item.settings.edit.voices:
-                    item.settings.edit.voices = []
         self._mark_dirty()
         self._show_mode()
         if self.current is not None:
             self._show_settings(self.current)
+
+    def share_whole(self, items: list[MediaItem]) -> None:
+        """Files that join one video take over the settings of the whole from the others."""
+        source = next((item for item in self.items if item not in items), None)
+        if not self.one_video or source is None:
+            return
+        for item in items:
+            for name in WHOLE_FIELDS:
+                value = copy.deepcopy(getattr(source.settings.edit, name))
+                setattr(item.settings.edit, name, value)
 
     def _show_mode(self) -> None:
         self.whole_bar.setVisible(self.one_video and len(self.items) > 1)

@@ -62,7 +62,9 @@ DESTINATIONS = (
         "email", "mail", N_("Email"), N_("Under 25 MB each"), _video(target_mb=25.0), each=True),
     Destination("sound", "music", N_("Just the sound"), N_("MP3"), {}, OUTPUT_AUDIO),
     Destination("gif", "gif", N_("GIF"), N_("Short, without sound"), _video(video_format="gif")),
-    Destination("same", "same", N_("Keep it as it is"), N_("Same size, H.264"), _video()),
+    Destination(
+        "same", "same", N_("Same size and shape"), N_("High quality"),
+        _video(crf=VIDEO_QUALITY["High"])),
 )
 BY_KEY = {d.key: d for d in DESTINATIONS}
 

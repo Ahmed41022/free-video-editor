@@ -11,9 +11,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..destinations import BY_KEY, DESTINATIONS, Destination
-from ..i18n import tr
+from ..i18n import isolate, tr
 from . import icons, theme
-from .parts import faint, lead, rule, segments
+from .parts import Note, faint, lead, rule, segments
 
 
 class Card(QPushButton):
@@ -66,12 +66,13 @@ class ExportWindow(QDialog):
     presetChosen = Signal(str)  # one of the user's own
     savePresetRequested = Signal()
     cropRequested = Signal()
+    folderRequested = Signal()
 
     def __init__(self, options: QWidget, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Export"))
         self.setModal(True)
-        self.resize(820, 500)
+        self.resize(820, 540)
         self._options = options
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -164,16 +165,27 @@ class ExportWindow(QDialog):
 
         outer.addWidget(rule())
         foot = QHBoxLayout()
-        foot.setContentsMargins(24, 12, 24, 16)
+        foot.setContentsMargins(24, 10, 24, 14)
+        foot.setSpacing(10)
         words = QVBoxLayout()
         words.setSpacing(2)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        self.problem = QLabel()
+        self.summary = Note()
+        self.folder = QLabel()  # where it is saved
+        self.folder.setObjectName("muted")
+        self.folder_button = QPushButton(tr("Change…"))
+        self.folder_button.setObjectName("link")
+        self.folder_button.clicked.connect(self.folderRequested)
+        place = QHBoxLayout()
+        place.setSpacing(4)
+        place.addWidget(self.folder)
+        place.addWidget(self.folder_button)
+        place.addStretch(1)
+        self.problem = Note()
         self.problem.setObjectName("error")
         self.problem.setWordWrap(True)
         words.addWidget(self.summary)
         words.addWidget(self.problem)
+        words.addLayout(place)
         foot.addLayout(words, 1)
         cancel = QPushButton(tr("Cancel"))
         cancel.clicked.connect(self.reject)
@@ -215,16 +227,21 @@ class ExportWindow(QDialog):
 
     # ----- what the window answers
 
-    def set_which(self, counts: dict[str, int], chosen: str, one_video: str = "") -> None:
+    def set_which(
+            self, counts: dict[str, int], chosen: str, one_video: str = "",
+            current: str = "") -> None:
         """How many files each choice has. `one_video` is the line for a joined video, which has
         no such choice."""
         self.which_bar.setVisible(not one_video and sum(1 for n in counts.values() if n) > 1)
         self.what_label.setText(one_video)
         self.what_label.setVisible(bool(one_video))
         names = {
-            "all": tr("All {n} files", n=counts.get("all", 0)),
-            "selected": tr("{n} selected", n=counts.get("selected", 0)),
-            "this": tr("Only this file")
+            "all":
+            tr("All {n} files", n=counts.get("all", 0)),
+            "selected":
+            tr("{n} selected", n=counts.get("selected", 0)),
+            "this":
+            tr("Only {name}", name=isolate(current if len(current) <= 24 else current[:22] + "…"))
         }
         for key, button in self.which_buttons.items():
             button.setText(names[key])
@@ -246,11 +263,12 @@ class ExportWindow(QDialog):
 
     def show_state(
             self, summary: str, problem: str, button: str, ready: bool, shape: str = "",
-            quick_problem: Optional[str] = None) -> None:
+            quick_problem: Optional[str] = None, folder: str = "") -> None:
         """What would happen now. `shape` is the question about the destination's shape ("" when
         there is none), `quick_problem` why the fast way isn't possible ("" when it is, None when
         it makes no sense here)."""
         self.summary.setText(summary)
+        self.folder.setText(folder)
         self.problem.setText(problem)
         self.problem.setVisible(bool(problem))
         self.export_button.setText(button)

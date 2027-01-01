@@ -144,7 +144,7 @@ class HomeMixin:
     def _run_pending_job(self) -> None:
         """Called each time a file is shown: the job starts once its details are known."""
         item = self.current
-        if not self._pending_job or item is None or item.loading:
+        if not self._pending_job or item is None or item.loading or self.at_home:
             return
         key, self._pending_job = self._pending_job, ""
         if item.error:

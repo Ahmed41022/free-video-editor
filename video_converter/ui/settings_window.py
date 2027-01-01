@@ -101,7 +101,7 @@ class SettingsWindow(QDialog):
 
     def button(
             self, page: str, text: str, label: str, pressed: Callable[[], None],
-            hint: str = "") -> tuple[QLabel, QPushButton]:
+            hint: str = "") -> tuple[QLabel, QPushButton, Optional[QLabel]]:
         holder = QWidget()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
@@ -111,19 +111,21 @@ class SettingsWindow(QDialog):
         press.clicked.connect(pressed)
         row.addWidget(name, 1)
         row.addWidget(press)
-        self._add(page, holder, hint)
-        return name, press
+        return name, press, self._add(page, holder, hint)
 
     def note(self, page: str, text: str) -> None:
         self.columns[page].addWidget(faint(text))
 
-    def _add(self, page: str, widget: QWidget, hint: str) -> None:
+    def _add(self, page: str, widget: QWidget, hint: str) -> Optional[QLabel]:
         column = self.columns[page]
         if column.count():
             column.addWidget(rule())
         column.addWidget(widget)
         if hint and hint != getattr(widget, "text", lambda: "")():
-            column.addWidget(faint(hint))
+            label = faint(hint)
+            column.addWidget(label)
+            return label
+        return None
 
     def finish(self) -> None:
         for column in self.columns.values():

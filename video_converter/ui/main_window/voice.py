@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtMultimedia import (
     QAudioInput, QAudioOutput, QMediaCaptureSession, QMediaDevices, QMediaFormat, QMediaPlayer,
     QMediaRecorder,
@@ -16,6 +16,7 @@ from PySide6.QtMultimedia import (
 from ...core import format_time
 from ...i18n import tr
 from ...sound import VoiceClip
+from .commands import SettingsCommand
 from .items import MediaItem
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,9 @@ class VoiceMixin:
         self._recording_at = 0.0
         self._recording_for: Optional[MediaItem] = None
         self._voice_players: dict[str, QMediaPlayer] = {}
+        self._close_after_recording = False
+        self._count = 0
+        self._countdown = QTimer(self, interval=800, timeout=self._count_down)
 
     # ----- recording
 
@@ -40,13 +44,16 @@ class VoiceMixin:
         box = self.inspector.voices.device_box
         devices = QMediaDevices.audioInputs()
         names = [device.description() for device in devices]
-        if [box.itemText(i) for i in range(box.count())] != names:
-            chosen = box.currentText()
+        shown = [box.itemData(i, Qt.ItemDataRole.ToolTipRole) for i in range(box.count())]
+        if shown != names:
+            chosen = box.currentData(Qt.ItemDataRole.ToolTipRole)
             box.clear()
             for device in devices:
-                box.addItem(device.description(), device)
+                name = device.description()
+                box.addItem(name if len(name) <= 32 else name[:31] + "…", device)
+                box.setItemData(box.count() - 1, name, Qt.ItemDataRole.ToolTipRole)
             default = chosen or QMediaDevices.defaultAudioInput().description()
-            box.setCurrentIndex(max(box.findText(default), 0))
+            box.setCurrentIndex(max(box.findData(default, Qt.ItemDataRole.ToolTipRole), 0))
         box.setVisible(len(devices) > 1)
         self.inspector.voices.set_recording(
             self.recorder is not None, "" if devices else
@@ -63,8 +70,19 @@ class VoiceMixin:
             return self.player.position
         return self._overlay_time(self.current) if self.current is not None else None
 
+    def _show_recording_state(self) -> None:
+        """What the Record button can do now."""
+        if self.recorder is None and not self._countdown.isActive():
+            waiting = self.whole and self._whole_file is None
+            self.inspector.voices.set_recording(
+                False,
+                tr("Putting the preview together…") if waiting else "")
+
     def toggle_recording(self) -> None:
-        if self.recorder is not None:
+        if self._countdown.isActive():
+            self._countdown.stop()
+            self._show_recording_state()
+        elif self.recorder is not None:
             self.stop_recording()
         else:
             self.start_recording()
@@ -75,16 +93,32 @@ class VoiceMixin:
         item = self.current
         if item is None or item.info is None:
             return
-        if self.one_video and len(self.items) > 1 and not self.whole:
+        if self.one_video and len(self.items) > 1 and (not self.whole or self._whole_file is None):
             self.show_whole(True)
-            self.statusBar().showMessage(
-                tr("This is the whole video. Press Record again once it has loaded."), 6000)
+            # It starts by itself once the whole video can be played.
+            self.record_when_ready = self.whole
+            self._show_recording_state()
             return
         at = self._voice_time()
         if at is None or self.player.source is None:
             self.statusBar().showMessage(
                 tr("Put the playhead where your voice should start."), 4000)
             return
+        self.player.pause()
+        self._recording_at, self._recording_for = at, item
+        self._count = 3
+        self._countdown.start()
+        self.inspector.voices.set_recording(True, tr("Starting in {n}…", n=self._count))
+
+    def _count_down(self) -> None:
+        self._count -= 1
+        if self._count > 0:
+            self.inspector.voices.set_recording(True, tr("Starting in {n}…", n=self._count))
+            return
+        self._countdown.stop()
+        self._open_microphone()
+
+    def _open_microphone(self) -> None:
         device = self.inspector.voices.device_box.currentData()
         folder = self._recordings_folder()
         try:
@@ -109,7 +143,6 @@ class VoiceMixin:
         recorder.errorOccurred.connect(lambda _error, text: self._recording_failed(text))
         recorder.recorderStateChanged.connect(self._recorder_changed)
         recorder.durationChanged.connect(self._show_recording_time)
-        self._recording_at, self._recording_for = at, item
         self.inspector.voices.set_recording(True, tr("Starting…"))
         recorder.record()
 
@@ -133,6 +166,7 @@ class VoiceMixin:
                 True, tr("Recording… {time}", time=format_time(ms / 1000)))
 
     def stop_recording(self) -> None:
+        self._countdown.stop()
         if self.recorder is not None:
             self.player.pause()
             self.recorder.stop()
@@ -158,18 +192,28 @@ class VoiceMixin:
     def _recording_done(self, path: Path, length: float) -> None:
         item, at = self._recording_for, self._recording_at
         self._let_go_of_microphone()
-        if item not in self.items or item is not self.current:
-            return
-        self.add_recording(path, at, length)
+        if item in self.items:
+            self.add_recording(path, at, length, item)
+        if self._close_after_recording:
+            self.close()
 
-    def add_recording(self, path: Path, at: float, length: float) -> None:
+    def add_recording(
+            self, path: Path, at: float, length: float, item: Optional[MediaItem] = None) -> None:
+        """Keep a recording with the file it was made for, whichever is shown now."""
+        item = item or self.current
         if length < SHORTEST or not path.is_file():
             self.statusBar().showMessage(tr("Nothing was recorded."), 4000)
             return
-        new = self.current.settings.copy()
-        new.edit.voices.append(VoiceClip(str(path), round(max(at, 0.0), 2)))
+        changes = []
+        for other in self.items if self.one_video else [item]:  # (one video: for the whole of it)
+            new = other.settings.copy()
+            new.edit.voices.append(VoiceClip(str(path), round(max(at, 0.0), 2)))
+            changes.append((other, other.settings, new))
         self.merge_open = False
-        self.push_settings(new, tr("Record your voice"))
+        self.undo_stack.push(
+            SettingsCommand(
+                self, *changes[0], tr("Record your voice"), mergeable=False, reveal=False,
+                others=changes[1:]))
         self.statusBar().showMessage(
             tr("Recorded {time}. Play the video to hear it.", time=format_time(length)), 6000)
 

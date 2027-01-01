@@ -1,4 +1,4 @@
-"""The home page: the feature cards, what is hidden on it, and how the app starts."""
+"""The start page: the quick jobs, what is hidden on it, and how the app starts."""
 
 import os
 import subprocess
@@ -19,7 +19,6 @@ except ImportError:  # pragma: no cover - depends on the environment
 
 from video_converter import i18n  # noqa: E402
 from video_converter.core import find_ffmpeg  # noqa: E402
-from video_converter.project import OUTPUT_AUDIO, OUTPUT_VIDEO  # noqa: E402
 
 from tests.test_ui import make_video, pump  # noqa: E402
 
@@ -87,141 +86,61 @@ class HomeCase(unittest.TestCase):
             QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             pump(0.1)
 
-    @staticmethod
-    def only_open(window, section):
-        """Whether `section` is the only open section of the settings panel."""
-        return section.header.isChecked() and all(
-            not s.header.isChecked() for s in window.inspector.all_sections if s is not section)
-
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
-class FeatureCardTests(HomeCase):
+class QuickJobTests(HomeCase):
+    """The six things on the start page: each asks for files and goes straight to the point."""
 
-    def choose(self, window, key):
-        window.home.feature_cards[key].click()
-
-    def test_save_as_mp3_really_makes_the_output_mp3(self):
-        window = self.new_window(home=True)
-        self.choose(window, "mp3")
+    def start(self, key, files=None):
+        window = self.new_window(load=False, home=True)
+        opened = []
+        window.open_export = opened.append
+        names = [str(path) for path in (files or [self.video])]
+        with mock.patch("video_converter.ui.main_window.library.QFileDialog.getOpenFileNames",
+                        return_value=(names, "")) as dialog:
+            window.home.job_buttons[key].click()
+        dialog.assert_called_once()
         self.assertFalse(window.at_home)
-        self.assertEqual(window.current.settings.output, OUTPUT_AUDIO)
-        self.assertEqual(
-            window.inspector.output_group.checkedButton().property("value"), OUTPUT_AUDIO)
-        self.assertTrue(self.only_open(window, window.inspector.output_section))
+        self.assertTrue(pump(30, lambda: window.items and not window.items[0].loading))
+        pump(0.2)
+        return window, opened
 
-    def test_a_file_size_target_is_really_selected(self):
-        window = self.new_window(home=True)
-        self.choose(window, "size")
-        self.assertGreater(window.current.settings.edit.target_mb, 0)
-        self.assertEqual(window.inspector.crf_box.currentData(), "fit")
-        self.assertTrue(window.inspector.limit_box.isVisibleTo(window.inspector))
-        self.assertTrue(self.only_open(window, window.inspector.quality_section))
+    def test_the_jobs_that_are_exports_open_the_export_window_on_their_destination(self):
+        for key, destination in (("phone", "phone"), ("smaller", "discord"), ("sound", "sound")):
+            with self.subTest(job=key):
+                window, opened = self.start(key)
+                self.assertEqual(opened, [destination])
+                self.tearDown()
 
-    def test_the_other_choices_are_really_made(self):
-        window = self.new_window(home=True)
-        for key, check in (("gif", lambda s: s.edit.video_format == "gif"),
-                           ("vertical", lambda s: s.edit.aspect ==
-                            (9, 16)), ("reverse",
-                                       lambda s: s.edit.reverse), ("mute", lambda s: s.edit.mute),
-                           ("steady", lambda s: s.edit.stabilize == "light"),
-                           ):
-            window.show_home()
-            self.choose(window, key)
-            self.assertTrue(check(window.current.settings), key)
-        panel = window.inspector
-        self.assertEqual(panel.format_box.currentData(), "gif")
-        self.assertEqual(panel.stabilize_box.currentData(), "light")
-        self.assertTrue(panel.mute_box.isChecked())
-        self.assertTrue(panel.reverse_box.isChecked())
-
-    def test_a_size_target_replaces_a_gif(self):
-        window = self.new_window(home=True)
-        self.choose(window, "gif")
-        window.show_home()
-        self.choose(window, "size")
-        self.assertEqual(window.current.settings.edit.video_format, "mp4")
-        self.assertEqual(window.inspector.crf_box.currentData(), "fit")
-
-    def test_a_feature_with_a_choice_can_be_undone(self):
-        window = self.new_window(home=True)
-        self.choose(window, "mp3")
+    def test_make_it_vertical_really_does_and_can_be_undone(self):
+        window, _ = self.start("vertical")
+        self.assertEqual(window.current.settings.edit.aspect, (9, 16))
+        self.assertEqual(window.tool, "shape")
         window.undo_stack.undo()
-        self.assertEqual(window.current.settings.output, OUTPUT_VIDEO)
+        self.assertIsNone(window.current.settings.edit.aspect)
 
-    def test_a_feature_without_a_choice_opens_its_section_and_folds_the_rest(self):
-        window = self.new_window(home=True)
-        for key, section in (("trim", "trim_section"), ("silences", "trim_section"),
-                             ("speed", "speed_section"), ("look", "adjust_section"),
-                             ("sound", "audio_section"), ("text", "captions_section"),
-                             ("captions", "captions_section"), ("fades", "fade_section"),
-                             ("presets", "preset_section"), ("crop", "frame_section"),
-                             ):
-            window.show_home()
-            self.choose(window, key)
-            self.assertTrue(self.only_open(window, getattr(window.inspector, section)), key)
+    def test_captions_open_their_tool(self):
+        window, _ = self.start("captions")
+        self.assertEqual(window.tool, "captions")
 
-    def test_the_chosen_section_is_first_in_the_panel(self):
-        window = self.new_window(home=True)
-        self.choose(window, "speed")
-        layout = window.inspector.panel_layout
-        self.assertIs(layout.itemAt(1).widget(), window.inspector.speed_section)
+    def test_cut_it_says_how(self):
+        window, _ = self.start("cut")
+        self.assertIn("Cut out", window.statusBar().currentMessage())
 
-    def test_a_feature_that_has_no_section_still_folds_all_of_them(self):
-        window = self.new_window(home=True, files=[self.video, self.second])
-        self.choose(window, "join")
-        self.assertTrue(all(not s.header.isChecked() for s in window.inspector.all_sections))
-        self.assertIn("Join", window.statusBar().currentMessage())
+    def test_a_picture_job_says_so_for_a_sound_file(self):
+        window, _ = self.start("vertical", [self.song])
+        self.assertIn("no picture", window.statusBar().currentMessage())
+        self.assertIsNone(window.current.settings.edit.aspect)
 
-    def test_start_in_general_opens_every_section_but_text(self):
-        window = self.new_window(home=True)
-        self.choose(window, "speed")
-        window.show_home()
-        with mock.patch.object(type(window), "choose_files") as chooser:
-            window.home.start_button.click()
-        chooser.assert_not_called()  # files are open already
-        self.assertFalse(window.at_home)
-        panel = window.inspector
-        self.assertTrue(
-            all(
-                s.header.isChecked() for s in panel.all_sections
-                if s is not panel.captions_section))
-        self.assertIs(panel.panel_layout.itemAt(1).widget(), panel.preset_section)
-
-    def test_a_feature_chosen_before_any_file_waits_for_the_first_one(self):
+    def test_giving_up_on_the_files_forgets_the_job(self):
         window = self.new_window(load=False, home=True)
-        with mock.patch.object(type(window), "choose_files") as chooser:
-            self.choose(window, "mp3")
-        chooser.assert_called_once()
-        self.assertFalse(window.at_home)
+        with mock.patch("video_converter.ui.main_window.library.QFileDialog.getOpenFileNames",
+                        return_value=([], "")):
+            window.home.job_buttons["vertical"].click()
+        self.assertTrue(window.at_home)
         window.add_paths([self.video])
-        self.assertTrue(
-            pump(
-                30, lambda: window.current is not None and window.current.settings.output ==
-                OUTPUT_AUDIO))
-        self.assertTrue(self.only_open(window, window.inspector.output_section))
-
-    def test_a_picture_feature_says_so_for_a_sound_file(self):
-        window = self.new_window(home=True, files=[self.song])
-        self.choose(window, "reverse")
-        self.assertIn("sound only", window.statusBar().currentMessage())
-        self.assertFalse(window.current.settings.edit.reverse)
-
-    def test_the_helpers_are_not_features(self):
-        from video_converter.ui.features import FEATURES
-
-        titles = " ".join(f.title.lower() for f in FEATURES)
-        for helper in ("export", "before", "after"):
-            self.assertNotIn(helper, titles)
-
-    def test_every_feature_has_a_card_and_a_real_section(self):
-        from video_converter.ui.features import FEATURES
-
-        window = self.new_window(load=False, home=True)
-        self.assertEqual(set(window.home.feature_cards), {f.id for f in FEATURES})
-        for feature in FEATURES:
-            if feature.section:
-                self.assertIn(
-                    getattr(window.inspector, feature.section), window.inspector.all_sections)
+        self.assertTrue(pump(30, lambda: not window.items[0].loading))
+        self.assertIsNone(window.current.settings.edit.aspect)
 
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
@@ -230,16 +149,17 @@ class HomePageTests(HomeCase):
     def test_the_home_page_hides_what_needs_a_file(self):
         window = self.new_window(home=True)
         self.assertTrue(window.at_home)
-        for action in window.editor_only_actions:
-            self.assertFalse(action.isVisible(), action.text())
+        for widget in (window.export_button, window.undo_button, window.redo_button,
+                       window.title_button):
+            self.assertFalse(widget.isVisible())
         for action in (window.remove_action, window.undo_action, window.redo_action,
-                       window.frame_action, window.save_action):
+                       window.frame_action):
             self.assertFalse(action.isEnabled(), action.text())
         self.assertFalse(window.as_is_action.isEnabled())
         for action in window.editor_shortcuts:
             self.assertFalse(action.isEnabled())
-        self.assertTrue(window.add_action.isVisible())
-        self.assertTrue(window.theme_action.isVisible())
+        self.assertTrue(window.add_action.isEnabled())
+        self.assertTrue(window.settings_action.isEnabled())
         self.assertFalse(window.home_action.isVisible())
 
     def test_they_come_back_in_the_editor_as_they_were(self):
@@ -248,10 +168,9 @@ class HomePageTests(HomeCase):
         self.assertTrue(window.undo_action.isEnabled())
         window.show_home()
         window.show_editor()
-        for action in (window.save_action, window.remove_action, window.undo_action,
-                       window.frame_action, window.join_action, window.export_all_action,
-                       window.export_action, window.home_action):
-            self.assertTrue(action.isVisible(), action.text())
+        for widget in (window.export_button, window.undo_button, window.redo_button,
+                       window.title_button):
+            self.assertTrue(widget.isVisible())
         self.assertTrue(window.undo_action.isEnabled())
         self.assertFalse(window.redo_action.isEnabled())
         self.assertTrue(window.export_button.isEnabled())
@@ -266,15 +185,13 @@ class HomePageTests(HomeCase):
         self.assertFalse(window.export_button.isEnabled())
         self.assertFalse(window.frame_action.isEnabled())
 
-    def test_the_project_menu_only_offers_what_applies(self):
+    def test_the_menu_only_offers_what_applies(self):
         window = self.new_window(home=True)
-        window._sync_project_menu()
-        self.assertFalse(window.back_action.isVisible())
-        self.assertFalse(window.save_as_action.isVisible())
-        window.show_editor()
-        window._sync_project_menu()
-        self.assertTrue(window.back_action.isVisible())
+        self.assertFalse(window.home_action.isVisible())
         self.assertFalse(window.rename_action.isVisible())
+        window.show_editor()
+        self.assertTrue(window.home_action.isVisible())
+        self.assertTrue(window.rename_action.isVisible())
 
     def test_the_home_button_and_the_menu_lead_home(self):
         window = self.new_window()
@@ -285,8 +202,6 @@ class HomePageTests(HomeCase):
         window.home.back_button.click()
         self.assertFalse(window.at_home)
         self.assertIs(window.stack.currentWidget(), window.main_split)
-        window.back_action.trigger()
-        self.assertTrue(window.at_home)
 
     def test_home_offers_a_way_back_only_when_work_is_open(self):
         window = self.new_window(load=False, home=True)
@@ -318,21 +233,23 @@ class HomePageTests(HomeCase):
         window.add_paths([self.second])
         self.assertFalse(window.at_home)
 
-    def test_the_window_title_names_the_file_only_in_the_editor(self):
+    def test_the_window_title_names_the_work_only_in_the_editor(self):
         window = self.new_window()
-        self.assertIn("clip.mp4", window.windowTitle())
+        self.assertIn("clip", window.windowTitle())
         window.show_home()
-        self.assertNotIn("clip.mp4", window.windowTitle())
+        self.assertNotIn("clip", window.windowTitle())
 
     def test_the_rows_of_cards_follow_the_width_and_never_hold_the_page_wider(self):
         window = self.new_window(load=False)
+        for n in range(5):
+            window.projects.create(f"Work {n}")
         window.resize(1600, 800)
         window.show_home()
         window.home.finish()
         pump(0.2)
-        wide = window.home.feature_grid._columns
-        window.resize(1100, 800)  # (the editor's own minimum width is about this)
-        self.assertTrue(pump(5, lambda: window.home.feature_grid._columns < wide))
+        wide = window.home.project_grid._columns
+        window.resize(950, 800)
+        self.assertTrue(pump(5, lambda: window.home.project_grid._columns < wide))
         self.assertEqual(window.home.horizontalScrollBar().maximum(), 0)
         self.assertLessEqual(window.home.widget().width(), window.home.viewport().width())
         self.assertLess(window.home.widget().minimumSizeHint().width(), 700)
@@ -362,15 +279,14 @@ class HideProjectsTests(HomeCase):
         self.assertEqual(len(page.project_cards), 3)
         self.assertFalse(page.projects_header.isHidden())
         page.hide_button.click()
-        self.assertTrue(page.projects_header.isHidden())  # the heading and New project with it
+        self.assertTrue(page.projects_header.isHidden())
         self.assertTrue(page.project_grid.isHidden())
-        self.assertTrue(page.empty_label.isHidden())
-        self.assertFalse(page.hidden_note.isHidden())
+        self.assertFalse(page.show_button.isHidden())
         self.assertEqual(page.project_cards, [])
         page.show_button.click()
         self.assertTrue(pump(10, lambda: not page.loading and len(page.project_cards) == 3))
         self.assertFalse(page.projects_header.isHidden())
-        self.assertTrue(page.hidden_note.isHidden())
+        self.assertTrue(page.show_button.isHidden())
 
     def test_hiding_changes_nothing_on_disk(self):
         window = self.with_projects()
@@ -389,7 +305,7 @@ class HideProjectsTests(HomeCase):
         self.assertFalse(second.show_projects)
         self.assertFalse(second.show_projects_action.isChecked())
         second.show_home()
-        self.assertFalse(second.home.hidden_note.isHidden())
+        self.assertFalse(second.home.show_button.isHidden())
         self.assertEqual(second.home.project_cards, [])
         first.set_show_projects(True)
         first.store.sync()
@@ -409,7 +325,7 @@ class HideProjectsTests(HomeCase):
         window = self.with_projects()
         window.show_projects_action.trigger()
         self.assertFalse(window.show_projects)
-        self.assertFalse(window.home.hidden_note.isHidden())
+        self.assertFalse(window.home.show_button.isHidden())
         window.home.show_button.click()
         self.assertTrue(window.show_projects)
         self.assertTrue(window.show_projects_action.isChecked())
@@ -418,15 +334,11 @@ class HideProjectsTests(HomeCase):
         self.assertFalse(window.show_projects_action.isChecked())
         window.show_projects_action.trigger()
         self.assertTrue(window.show_projects)
-        self.assertTrue(window.home.hidden_note.isHidden())
+        self.assertTrue(window.home.show_button.isHidden())
 
-    def test_new_project_stays_reachable_from_the_menu_while_hidden(self):
+    def test_nothing_kept_yet_shows_no_heading(self):
         window = self.with_projects(0)
-        window.set_show_projects(False)
-        self.assertTrue(window.new_project_action.isEnabled())
-        with mock.patch.object(type(window), "new_project") as new:
-            window.new_project_action.trigger()
-        new.assert_called_once()
+        self.assertTrue(window.home.projects_header.isHidden())
 
     def test_recovered_work_is_still_offered_while_hidden(self):
         from video_converter.projects import FileEntry, ProjectData
@@ -463,21 +375,15 @@ class HideProjectsTests(HomeCase):
 
         self.addCleanup(restore)
 
-    def test_the_hidden_note_reads_right_to_left_in_arabic(self):
+    def test_the_way_back_is_in_arabic_at_the_right(self):
         self.use_arabic()
         window = self.with_projects()
         window.set_show_projects(False)
         window.resize(1320, 840)
         pump(0.3)
-        self.assertEqual(window.home.show_button.text(), "إظهارها")
-        note = next(w for w in window.home.hidden_note.findChildren(QLabel) if w.text())
-        self.assertIn("مشاريعك مخفية", note.plain)
-        self.assertEqual(window.home.hidden_note.layoutDirection(), Qt.LayoutDirection.RightToLeft)
-        sentence = note.mapTo(window.home, note.rect().center()).x()
-        button = window.home.show_button.mapTo(
-            window.home,
-            window.home.show_button.rect().center()).x()
-        self.assertGreater(sentence, button)  # the sentence first (at the right), then the button
+        button = window.home.show_button
+        self.assertEqual(button.text(), "إظهار أعمالي الأخيرة")
+        self.assertGreater(button.mapTo(window.home, button.rect().center()).x(), 660)
 
     def test_deleting_says_only_the_project_goes_and_the_videos_stay(self):
         window = self.with_projects(1)
@@ -505,8 +411,7 @@ class OpenProjectStaysOpenTests(HomeCase):
 
     def open_project_on_home(self, files=None):
         window = self.new_window(files=files)
-        with mock.patch.object(QInputDialog, "getText", return_value=("Click test", True)):
-            self.assertTrue(window.save_as_project())
+        self.assertTrue(window._keep_as_project("Click test"))
         window.show_home()
         return window
 
@@ -531,16 +436,7 @@ class OpenProjectStaysOpenTests(HomeCase):
         window.show_editor()  # and back in the editor everything is as it was
         self.assertEqual(len(window.items), 2)
         self.assertTrue(window.rename_action.isVisible())
-        self.assertTrue(window.back_action.isVisible())
         self.assertIn("Click test", window.windowTitle())
-
-    def test_cancelling_a_new_project_keeps_the_open_project(self):
-        window = self.open_project_on_home()
-        with mock.patch.object(QInputDialog, "getText", return_value=("", False)):
-            window.new_project()
-        self.assert_still_open(window, "after Cancel")
-        window.home.hide_button.click()  # a refresh of the page shows the truth
-        self.assert_still_open(window, "after Cancel and Hide")
 
     def test_a_project_that_cannot_be_opened_leaves_the_open_one_alone(self):
         window = self.open_project_on_home()
@@ -554,19 +450,19 @@ class OpenProjectStaysOpenTests(HomeCase):
     def test_the_project_menu_is_right_while_it_is_closed(self):
         window = self.open_project_on_home()
         # (nobody opened the menu since Home was pressed: what is read from it must be right)
-        for action in (window.save_as_action, window.rename_action, window.back_action):
+        for action in (window.rename_action, window.home_action):
             self.assertFalse(action.isVisible(), action.text())
         window.show_editor()
         self.assertTrue(window.rename_action.isVisible())
-        self.assertTrue(window.back_action.isVisible())
+        self.assertTrue(window.home_action.isVisible())
 
     def test_the_duplicate_name_message_names_the_existing_project_as_saved(self):
-        window = self.new_window(load=False, home=True)
+        window = self.new_window()
         window.projects.create("Click test")
         answers = iter([("click test", True), ("Other", True)])
         with mock.patch.object(QInputDialog, "getText", side_effect=answers), \
                 mock.patch.object(QMessageBox, "warning") as warning:
-            window.new_project()
+            window.rename_project()
         text = warning.call_args_list[0].args[2]
         self.assertIn("Click test", text)
         self.assertNotIn("click test", text)
@@ -628,28 +524,20 @@ class HomeLanguageTests(HomeCase):
 
     def test_arabic_text_on_the_home_page_is_right_to_left_flush_right_and_not_clipped(self):
         self.use("ar")
-        window = self.new_window(load=False, home=True)
+        window = self.new_window(load=False)
+        window.projects.create("MP4 رحلة")
+        window.projects.create("رحلة")
+        window.show_home()
+        window.home.finish()
         window.resize(1320, 840)
         pump(0.3)
         checked = 0
         for label in window.home.findChildren(QLabel):
-            if label.text() and label.isVisibleTo(window.home):
+            centered = label.alignment() & Qt.AlignmentFlag.AlignHCenter
+            if label.text() and label.isVisibleTo(window.home) and not centered:
                 self.check_flush_right(label)
                 checked += 1
-        self.assertGreater(checked, 40)  # the cards, headings, hints and the recovery row
-
-    def test_a_wrapped_card_text_stays_inside_the_card_at_a_narrow_width(self):
-        self.use("ar")
-        window = self.new_window(load=False, home=True)
-        window.resize(800, 700)
-        pump(0.3)
-        for key in ("trim", "speed", "format", "mp3", "vertical"):
-            card = window.home.feature_cards[key]
-            label = next(w for w in card.findChildren(QLabel) if w.wordWrap())
-            self.check_flush_right(label)
-            corner = label.mapTo(card, label.rect().bottomRight())
-            self.assertLessEqual(corner.x(), card.width())
-            self.assertLessEqual(corner.y(), card.height())
+        self.assertGreaterEqual(checked, 5)
 
     def test_the_home_page_is_right_to_left_and_all_arabic(self):
         from tests.test_i18n import english_words
@@ -665,9 +553,9 @@ class HomeLanguageTests(HomeCase):
         self.assertEqual(left, [])
         window.home.resize(1000, 700)
         pump(0.2)
-        first = window.home.feature_cards["trim"]
-        second = window.home.feature_cards["silences"]
-        # the first card is at the right edge, and the next one is to its left
+        first = window.home.job_buttons["phone"]
+        second = window.home.job_buttons["vertical"]
+        # the first is at the right, and the next one is to its left
         self.assertGreater(
             first.mapTo(window.home,
                         first.rect().topLeft()).x(),

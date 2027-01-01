@@ -52,12 +52,12 @@ def states():
     }
 
 
-def measure(code: str, window, name: str, settings: ClipSettings) -> dict:
+def measure(code: str, window, tool: str, name: str, settings: ClipSettings) -> dict:
     panel = window.inspector
     panel.set_settings(settings, 10.0)
-    for section in [*panel.sections, panel.export_section]:
-        section.header.setChecked(True)
-    app.processEvents()
+    window.show_tool(tool)
+    for _ in range(4):  # a page that is shown for the first time is styled a moment later
+        app.processEvents()
     content, viewport = panel.widget(), panel.viewport().width()
     outside = []
     for widget in content.findChildren(QWidget):
@@ -69,6 +69,7 @@ def measure(code: str, window, name: str, settings: ClipSettings) -> dict:
                     f"{type(widget).__name__} {getattr(widget, 'text', lambda: '')()!r}"[:60])
     wide = [
         (section.header.text(), section.minimumSizeHint().width()) for section in panel.sections
+        if hasattr(section, "header")
     ]
     # What the viewport is when the panel is as narrow as it can be made (a 1024x700 window): the
     # minimum width less the frame and the scroll bar, which shows whenever the sections are taller
@@ -77,7 +78,7 @@ def measure(code: str, window, name: str, settings: ClipSettings) -> dict:
     ).width()
     return {
         "language": code,
-        "state": name,
+        "state": f"{tool}, {name}",
         "window": window.width(),
         "panel": panel.width(),
         "viewport": viewport,
@@ -106,7 +107,10 @@ def run(code: str) -> list:
         window.resize(1320, 840)  # the default size
         for _ in range(10):
             app.processEvents()
-        results = [measure(code, window, name, settings) for name, settings in states().items()]
+        results = [
+            measure(code, window, tool, name, settings) for tool in window.inspector.pages
+            for name, settings in states().items()
+        ]
         window.close()
         window.loader.shutdown(wait=True)
         window.deleteLater()

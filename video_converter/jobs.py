@@ -323,6 +323,11 @@ class JobQueue:
         if all(j.state.finished for j in self.jobs):
             self._paused = False
 
+    def remove(self, job_id: int) -> None:
+        """Forget a job that is over."""
+        with self._lock:
+            self.jobs = [j for j in self.jobs if j.id != job_id or not j.state.finished]
+
     def clear_finished(self) -> list[Job]:
         with self._lock:
             removed = [j for j in self.jobs if j.state.finished]

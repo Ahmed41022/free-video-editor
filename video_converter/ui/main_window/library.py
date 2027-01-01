@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QItemSelectionModel, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import QFileDialog, QListWidgetItem, QMenu, QMessageBox
 
@@ -79,6 +79,8 @@ class LibraryMixin:
             elif path.is_file():
                 known_kind = is_media_file(path) or is_photo_file(path)
                 (files if known_kind else skipped).append(path)
+        if files and self.at_home and self.items and not self._leave_work():
+            return 0  # the start page starts something new; what was open is saved first
         files = self._with_photos(files)
         known = {
             item.resolved
@@ -102,14 +104,17 @@ class LibraryMixin:
             self.show_editor()  # files added on the home page are worked on in the editor
             self._mark_dirty()
             self._update_list_actions()
+            new = self.items[-added:]
+            self.share_whole(new)
+            self._show_files_label()
+            self.media_list.setCurrentItem(
+                new[0].list_item, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+            if added > 1 and not self.one_video:
+                for item in new:  # what comes in together is changed together
+                    item.list_item.setSelected(True)
             self.statusBar().showMessage(
                 " ".join(filter(None, [ntr(added, "Added {n} file.", "Added {n} files."), note])),
                 8000 if note else 4000)
-            self._show_files_label()
-            if self.current is None:
-                self.media_list.setCurrentRow(len(self.items) - added)
-            if added > 1 and not self.one_video:
-                self.select_all_files()  # what comes in together is changed together
         elif skipped:
             self.statusBar().showMessage(note, 8000)
         elif paths:
@@ -137,7 +142,10 @@ class LibraryMixin:
             box.deleteLater()
             if not agreed:
                 return [path for path in files if path not in photos]
-        self.set_one_video(True)
+        if self.items:
+            self.set_one_video(True)
+        else:
+            self.use_mode(True)
         return files
 
     def _media_item(self, list_item: Optional[QListWidgetItem]) -> Optional[MediaItem]:
@@ -161,9 +169,7 @@ class LibraryMixin:
     def _update_list_actions(self) -> None:
         """Enable the buttons that work on the whole list."""
         self._show_files_label()
-        if self.one_video and len(self.items) < 2:
-            self.set_one_video(False)
-        self.whole_bar.setVisible(self.one_video)
+        self.whole_bar.setVisible(self.one_video and len(self.items) > 1)
         self._gate_for_home()
 
     def _item_at(self, row: int) -> Optional[MediaItem]:
@@ -217,8 +223,10 @@ class LibraryMixin:
                 self.loader.submit(self._load_item, item)
             elif item.reading:
                 self._read_extras(item)
+        self.share_whole([item for _, item in ordered])
         self._update_list_actions()
         self.media_list.setCurrentRow(self.items.index(ordered[0][1]))
+        self.whole_changed()
 
     def reveal(self, item: MediaItem) -> None:
         """Select `item` in the list, so that a change undo or redo made to it is seen."""
@@ -299,6 +307,13 @@ class LibraryMixin:
             words.append(tr("speed"))
         if edit.texts or edit.subtitles.file:
             words.append(tr("text"))
+        if edit.logo.file:
+            words.append(tr("logo"))
+        if (edit.volume or edit.normalize or edit.music or edit.voices or edit.sound_shift
+                or edit.audio_denoise != "off"):
+            words.append(tr("sound"))
+        if edit.zoom > 1.0 and edit.crops and info.has_video:
+            words.append(tr("zoomed"))
         if edit.hides:
             words.append(tr("hidden"))
         if edit.mute:
@@ -434,6 +449,11 @@ class LibraryMixin:
             self._begin_playback(
                 item)  # the file's details are known now: the right file to play can be chosen
             self.select(item, reload=False)
+        self._show_files_label()
+        if self.export_window is not None:
+            self._plan[item] = item.settings.copy()
+            self._plan_key = None
+            self._export_changed()
         self._read_extras(item)
 
     def _photo_loaded(self, item: MediaItem) -> None:

@@ -32,8 +32,7 @@ try:
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (
         QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFontComboBox, QGroupBox,
-        QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QToolBar,
-        QWidget,
+        QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QToolBar, QWidget,
     )
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
@@ -210,9 +209,9 @@ class TranslationLayerTests(unittest.TestCase):
         self.assertFalse(i18n.is_rtl())
 
     def test_placeholders_are_filled_after_translating(self):
-        self.assertEqual(tr("Saved as {name}", name="a.mp4"), "Saved as a.mp4")
+        self.assertEqual(tr("{name} is ready.", name="a.mp4"), "a.mp4 is ready.")
         i18n.set_language("ar")
-        self.assertEqual(tr("Saved as {name}", name="a.mp4"), "تم الحفظ باسم a.mp4")
+        self.assertEqual(tr("{name} is ready.", name="a.mp4"), "a.mp4 جاهز.")
         self.assertTrue(i18n.is_rtl())
 
     def test_a_placeholder_may_be_called_text(self):
@@ -777,7 +776,7 @@ class ArabicInterfaceTests(WindowCase):
     def check_all_arabic(self, root, state, extra=()):
         names = (
             *extra, self.video.name, self.video.stem, str(self.tmp), "gone.mp3", "gone.png",
-            "gone.srt")
+            "gone.srt", "Esc", "mp3")
         left = [
             (where, text) for where, text in visible_texts(root)
             if english_words(text, names) and not text.endswith(".mp4")
@@ -823,8 +822,9 @@ class ArabicInterfaceTests(WindowCase):
         bar = window.statusBar()
         with mock.patch.object(type(bar), "showMessage",
                                lambda _bar, text, *_: shown.append(text)):
-            window.apply_to_all()  # one file: nothing to copy to
-            window.join_clips()  # one file: nothing to join
+            window.say_saved()
+            window.show_whole(True)  # one file: nothing to join
+            window.add_recording(self.tmp / "nothing.m4a", 0.0, 0.0)
             window.cut_at("split", 0.01)  # too close to the start
             window.cut_at("remove", 1.0)  # nothing to remove yet
             window.trim_at_playhead("end")  # the playhead is at the start
@@ -945,15 +945,38 @@ class ArabicInterfaceTests(WindowCase):
         panel = window.inspector.captions
         self.check_all_arabic(panel, "the captions panel")
 
-    def test_the_language_menu_has_three_choices(self):
-        window = self.new_window("ar", load=False)
-        actions = window.language_actions
-        self.assertEqual(list(actions), ["system", "en", "ar"])
-        self.assertEqual(actions["ar"].text(), "العربية")
-        self.assertEqual(actions["en"].text(), "English")
-        self.assertEqual(actions["system"].text(), "حسب لغة Windows")
-        self.assertTrue(actions["system"].isChecked())  # nothing saved yet: follow Windows
-        self.assertEqual(sum(a.isChecked() for a in actions.values()), 1)
+    def test_settings_have_three_languages_and_are_in_arabic(self):
+        window = self.new_window("ar")
+        settings = window.build_settings()
+        box = next(b for b in settings.findChildren(QComboBox) if b.findData("ar") >= 0)
+        self.assertEqual([box.itemData(n) for n in range(box.count())], ["system", "en", "ar"])
+        self.assertEqual(
+            [box.itemText(n) for n in range(box.count())],
+            ["حسب لغة Windows", "English", "العربية"])
+        self.assertEqual(box.currentData(), "system")  # nothing saved yet: follow Windows
+        keys = (
+            "Space", "Home", "Ctrl", "Shift", "Esc", "wheel", "J", "L", "I", "O", "S", "X", "B",
+            "English", "Windows")
+        self.check_all_arabic(settings, "the settings", extra=keys)
+
+    def test_the_export_window_and_the_search_are_in_arabic(self):
+        from video_converter.ui.search import SearchWindow
+
+        window = self.new_window("ar")
+        export = window.build_export()
+        names = ("Discord", "WhatsApp", "YouTube", "Reels", "TikTok", "Shorts", "GIF", "MP3")
+        for key in export.cards:
+            export.cards[key].click()
+            self.check_all_arabic(export, f"exporting to {key}", extra=names)
+        window.finish_export(False)
+        search = SearchWindow(window.search_entries(), window)
+        self.check_all_arabic(search, "the search")
+        for n in range(search.list.count()):
+            self.assertEqual(english_words(search.list.item(n).text(), ("GIF", "MP3")), [])
+        for word, found in (("تمويه", "إخفاء شيء"), ("قص", "الإطار"), ("blur", "إخفاء شيء")):
+            search.box.setText(word)
+            texts = [search.list.item(n).text() for n in range(search.list.count())]
+            self.assertIn(found, texts, word)
 
 
 def tr_text(key):
@@ -973,19 +996,17 @@ class SettingsPanelFitTests(WindowCase):
 
     def test_the_default_width_is_not_below_the_narrowest(self):
         from video_converter.ui.inspector import Inspector
-        from video_converter.ui.main_window import INSPECTOR_WIDTH
+        from video_converter.ui.main_window.layout import PANEL_WIDTH
 
         inspector = Inspector()
         self.addCleanup(shiboken6.delete, inspector)
-        self.assertGreaterEqual(INSPECTOR_WIDTH, inspector.minimumWidth() + 30)
+        self.assertGreaterEqual(PANEL_WIDTH, inspector.minimumWidth() + 30)
 
     @unittest.skipUnless(sys.platform == "win32", "needs the fonts of the real Windows platform")
     def test_every_section_fits_in_english_and_in_arabic(self):
         """Measured in another process on the real platform: the "offscreen" one used by the other
         tests has no fonts, so its widths mean nothing. (The panel is never shown on the
         screen.)"""
-        from video_converter.ui.main_window import INSPECTOR_WIDTH
-
         probe, results = Path(__file__).with_name("panel_fit_probe.py"), []
         for code in ("en", "ar"):
             answer = self.tmp / f"panel-fit-{code}.json"
@@ -1015,8 +1036,6 @@ class SettingsPanelFitTests(WindowCase):
                 f"the panel needs {r['needs']} px but only {r['narrowest']} are left when it is "
                 f"as narrow as it goes, as in a 1024x700 window ({where})")
             self.assertLessEqual(r["content"], r["viewport"], where)
-            self.assertAlmostEqual(
-                r["panel"], INSPECTOR_WIDTH, delta=6, msg=f"at the default size ({where})")
             self.assertEqual(r["outside"], [], f"cut off ({where})")
 
 
@@ -1062,6 +1081,7 @@ class RightToLeftTests(WindowCase):
 
     def test_the_panels_are_mirrored(self):
         window = self.new_window("ar")
+        window.show_tool("picture")
         pump(0.5)
 
         def center(w):
@@ -1069,57 +1089,31 @@ class RightToLeftTests(WindowCase):
 
         # the file list is on the right and the settings are on the left
         self.assertGreater(center(window.media_list), center(window.inspector))
-        # inside a section the label is at the right of its control
-        section = window.inspector.frame_section
-        label, control = section.grid.itemAtPosition(2, 0).widget(), section.grid.itemAtPosition(
-            2, 1).widget()
+        # the tools are at the far left, and a label is at the right of its control
+        self.assertLess(center(window.rail), center(window.inspector))
+        grid = window.inspector.adjust_section.grid
+        label, control = (grid.itemAtPosition(0, n).widget() for n in (0, 1))
         self.assertGreater(center(label), center(control))
-        # the toolbar starts on the right
-        toolbar = window.findChildren(QToolBar)[0]
-        buttons = [b for b in toolbar.findChildren(QAbstractButton) if b.isVisible()]
-        add_button = next(b for b in buttons if b.text() == window.add_action.text())
-        folder_button = next(b for b in buttons if b.text() == window.folder_action.text())
-        self.assertGreater(add_button.x(), folder_button.x())
+        # the top bar starts on the right
+        self.assertGreater(center(window.menu_button), center(window.export_button))
 
     def test_english_keeps_the_usual_order(self):
         window = self.new_window("en")
+        window.show_tool("picture")
         pump(0.5)
 
         def center(w):
             return w.mapTo(window, w.rect().center()).x()
 
         self.assertLess(center(window.media_list), center(window.inspector))
-        section = window.inspector.frame_section
-        label, control = section.grid.itemAtPosition(2, 0).widget(), section.grid.itemAtPosition(
-            2, 1).widget()
+        grid = window.inspector.adjust_section.grid
+        label, control = (grid.itemAtPosition(0, n).widget() for n in (0, 1))
         self.assertLess(center(label), center(control))
 
     def test_the_rotate_buttons_keep_left_on_the_left(self):
         window = self.new_window("ar")
         pump(0.3)
-        left = next(
-            b for b in window.inspector.findChildren(QPushButton) if b.text().startswith("⟲"))
-        right = next(
-            b for b in window.inspector.findChildren(QPushButton) if b.text().startswith("⟳"))
-        self.assertLess(left.x(), right.x())
-
-    def test_a_closed_section_points_the_way_the_text_reads(self):
-        window = self.new_window("ar", load=False)
-        header = window.inspector.captions_section.header  # starts closed
-        self.assertFalse(header.isChecked())
-        self.assertEqual(header.arrowType(), Qt.ArrowType.LeftArrow)
-        header.setChecked(True)
-        self.assertEqual(header.arrowType(), Qt.ArrowType.DownArrow)
-        use_language(self, "en")
-        english = self.new_inspector()
-        self.assertEqual(english.captions_section.header.arrowType(), Qt.ArrowType.RightArrow)
-
-    def new_inspector(self):
-        from video_converter.ui.inspector import Inspector
-
-        inspector = Inspector()
-        self.addCleanup(inspector.deleteLater)
-        return inspector
+        self.assertLess(window.inspector.rotate_left.x(), window.inspector.rotate_right.x())
 
     def test_undo_and_redo_arrows_are_mirrored(self):
         from video_converter.ui import icons
@@ -1167,8 +1161,8 @@ class RightToLeftTests(WindowCase):
     def test_arabic_text_fits_without_clipping_in_the_main_buttons(self):
         window = self.new_window("ar")
         pump(0.5)
-        for button in (window.export_button, window.export_all_button, window.join_button,
-                       window.compare_button):
+        for button in (window.export_button, window.add_button, window.separate_button,
+                       window.one_button, window.split_button, window.cut_button):
             hint = button.sizeHint().width()
             self.assertGreaterEqual(
                 button.width(), min(hint,
@@ -1211,23 +1205,23 @@ class LanguageSettingTests(WindowCase):
         window = self.new_window("en", load=False)
         with mock.patch.object(type(window), "_ask_restart", return_value=False) as ask, \
                 mock.patch.object(type(window), "restart_app") as restart:
-            window.language_actions["ar"].trigger()
+            window.set_language_choice("ar")
             self.assertEqual(window.store.value(i18n.SETTING_KEY), "ar")
             ask.assert_called_once()
             restart.assert_not_called()  # "Later"
             ask.return_value = True
-            window.language_actions["system"].trigger()  # follows Windows: English here, no change
+            window.set_language_choice("system")  # follows Windows: English here, no change
             self.assertEqual(window.store.value(i18n.SETTING_KEY), "system")
             with mock.patch.object(i18n, "system_ui_language", return_value="en"):
-                window.language_actions["ar"].trigger()
+                window.set_language_choice("ar")
             restart.assert_called_once()  # "Restart now"
 
     def test_no_restart_is_offered_when_the_language_does_not_change(self):
         window = self.new_window("en", load=False)
         with mock.patch.object(type(window), "_ask_restart") as ask:
-            window.language_actions["en"].trigger()
+            window.set_language_choice("en")
             with mock.patch.object(i18n, "system_ui_language", return_value="fr"):
-                window.language_actions["system"].trigger()
+                window.set_language_choice("system")
         ask.assert_not_called()
         self.assertEqual(window.store.value(i18n.SETTING_KEY), "system")
 

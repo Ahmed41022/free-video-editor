@@ -24,7 +24,7 @@ try:
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
-from video_converter import APP_NAME, REPO_URL, updates  # noqa: E402
+from video_converter import REPO_URL, updates  # noqa: E402
 from video_converter.core import ConversionError, MediaInfo, find_ffmpeg  # noqa: E402
 from video_converter.output import OUTPUT_FORMATS  # noqa: E402
 from video_converter.project import OUTPUT_AUDIO, ClipSettings  # noqa: E402
@@ -93,7 +93,9 @@ class FormatOptionsTests(unittest.TestCase):
         self.inspector.set_settings(ClipSettings(edit=VideoEdit(**edit)), 10.0)
 
     def shown(self, name):
-        return all(visible(widget, self.inspector) for widget in self.inspector.quality_rows[name])
+        return all(
+            visible(widget, self.inspector.export_options)
+            for widget in self.inspector.quality_rows[name])
 
     def choose(self, box, data):
         box.setCurrentIndex(box.findData(data))
@@ -121,10 +123,10 @@ class FormatOptionsTests(unittest.TestCase):
 
     def test_h265_warns_that_older_phones_cannot_play_it(self):
         self.show(video_format="hevc")
-        self.assertTrue(visible(self.inspector.format_hint, self.inspector))
+        self.assertTrue(visible(self.inspector.format_hint, self.inspector.export_options))
         self.assertIn("older phones", self.inspector.format_hint.text())
         self.show()
-        self.assertFalse(visible(self.inspector.format_hint, self.inspector))
+        self.assertFalse(visible(self.inspector.format_hint, self.inspector.export_options))
 
     def test_webm_has_no_graphics_card_option_but_the_others_do(self):
         for key, expected in (("mp4", True), ("hevc", True), ("mov", True), ("webm", False),
@@ -229,29 +231,29 @@ class FormatOptionsTests(unittest.TestCase):
     def test_the_note_about_the_picture_shows_only_with_a_file_size(self):
         self.show(target_mb=10.0)
         self.inspector.set_size_note("The picture gets about 1.3 Mbps.")
-        self.assertTrue(visible(self.inspector.size_note, self.inspector))
+        self.assertTrue(visible(self.inspector.size_note, self.inspector.export_options))
         self.assertEqual(self.inspector.size_note.text(), "The picture gets about 1.3 Mbps.")
-        self.assertFalse(visible(self.inspector.size_error, self.inspector))
+        self.assertFalse(visible(self.inspector.size_error, self.inspector.export_options))
         self.show()
-        self.assertFalse(visible(self.inspector.size_note, self.inspector))
+        self.assertFalse(visible(self.inspector.size_note, self.inspector.export_options))
         self.show(target_mb=10.0)
-        self.assertTrue(visible(self.inspector.size_note, self.inspector))
+        self.assertTrue(visible(self.inspector.size_note, self.inspector.export_options))
         self.inspector.set_size_note("")
-        self.assertFalse(visible(self.inspector.size_note, self.inspector))
+        self.assertFalse(visible(self.inspector.size_note, self.inspector.export_options))
 
     def test_a_size_that_cannot_be_fitted_is_shown_as_an_error(self):
         self.show(target_mb=10.0)
         self.inspector.set_size_note("This video is too long to fit in 10 MB.", error=True)
-        self.assertTrue(visible(self.inspector.size_error, self.inspector))
+        self.assertTrue(visible(self.inspector.size_error, self.inspector.export_options))
         self.assertEqual(self.inspector.size_error.objectName(), "error")
-        self.assertFalse(visible(self.inspector.size_note, self.inspector))
+        self.assertFalse(visible(self.inspector.size_note, self.inspector.export_options))
         self.assertIn("too long", self.inspector.size_error.text())
 
     def test_the_format_warning(self):
         self.inspector.set_format_warning("This GIF runs 1:00.0, and GIFs get big fast.")
-        self.assertTrue(visible(self.inspector.format_warning, self.inspector))
+        self.assertTrue(visible(self.inspector.format_warning, self.inspector.export_options))
         self.inspector.set_format_warning("")
-        self.assertFalse(visible(self.inspector.format_warning, self.inspector))
+        self.assertFalse(visible(self.inspector.format_warning, self.inspector.export_options))
 
     def test_the_output_buttons_no_longer_say_mp4(self):
         texts = [button.text() for button in self.inspector.output_group.buttons()]
@@ -259,7 +261,7 @@ class FormatOptionsTests(unittest.TestCase):
 
     def test_an_mp3_hides_all_of_it(self):
         self.inspector.set_settings(ClipSettings(output=OUTPUT_AUDIO), 10.0)
-        self.assertFalse(visible(self.inspector.quality_section, self.inspector))
+        self.assertFalse(visible(self.inspector.quality_section, self.inspector.export_options))
 
 
 @unittest.skipUnless(FFMPEG, "ffmpeg is not installed")
@@ -323,7 +325,6 @@ class WindowTests(unittest.TestCase):
         box = self.window.inspector.format_box
         box.setCurrentIndex(box.findData("hevc"))
         self.assertEqual(self.edit().video_format, "hevc")
-        self.assertIn("H.265", self.window.current.list_item.text())
         self.assertEqual(self.window.undo_stack.undoText(), "Format")
         self.window.undo_stack.undo()
         self.assertEqual(self.edit().video_format, "mp4")
@@ -336,7 +337,6 @@ class WindowTests(unittest.TestCase):
         inspector = self.window.inspector
         inspector.crf_box.setCurrentIndex(inspector.crf_box.findData("fit"))
         self.assertEqual(self.edit().target_mb, 10.0)
-        self.assertIn("fits 10 MB", self.window.current.list_item.text())
         inspector.limit_box.setCurrentIndex(inspector.limit_box.findText("Email (25 MB)"))
         self.assertEqual(self.edit().target_mb, 25.0)
         self.assertEqual(self.window.undo_stack.undoText(), "File size")
@@ -348,6 +348,7 @@ class WindowTests(unittest.TestCase):
 
     def test_every_new_setting_is_kept_per_file(self):
         self.load(self.clip, self.second)
+        self.window.select_only_current()
         inspector = self.window.inspector
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("webm"))
         self.window.media_list.setCurrentRow(1)
@@ -360,9 +361,9 @@ class WindowTests(unittest.TestCase):
         self.load(self.clip)
         inspector = self.window.inspector
         inspector.crf_box.setCurrentIndex(inspector.crf_box.findData("fit"))
-        self.assertTrue(visible(inspector.size_note, inspector))
+        self.assertTrue(visible(inspector.size_note, inspector.export_options))
         self.assertRegex(inspector.size_note.text(), r"The picture gets about [\d.]+ [Mk]bps")
-        self.assertFalse(visible(inspector.size_error, inspector))
+        self.assertFalse(visible(inspector.size_error, inspector.export_options))
 
     def test_a_size_that_cannot_be_fitted_is_said_in_the_panel_before_exporting(self):
         self.load(self.clip)
@@ -370,9 +371,9 @@ class WindowTests(unittest.TestCase):
         item.info = MediaInfo(duration=1800.0, width=1920, height=1080, has_audio=True, fps=30.0)
         inspector = self.window.inspector
         inspector.crf_box.setCurrentIndex(inspector.crf_box.findData("fit"))
-        self.assertTrue(visible(inspector.size_error, inspector))
+        self.assertTrue(visible(inspector.size_error, inspector.export_options))
         self.assertIn("too long to fit in 10 MB", inspector.size_error.text())
-        self.assertFalse(visible(inspector.size_note, inspector))
+        self.assertFalse(visible(inspector.size_note, inspector.export_options))
 
     def test_a_long_gif_gets_a_warning_in_the_panel(self):
         self.load(self.clip)
@@ -380,27 +381,27 @@ class WindowTests(unittest.TestCase):
             duration=60.0, width=640, height=360, has_audio=True, fps=15.0)
         inspector = self.window.inspector
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("gif"))
-        self.assertTrue(visible(inspector.format_warning, inspector))
+        self.assertTrue(visible(inspector.format_warning, inspector.export_options))
         self.assertIn("GIF", inspector.format_warning.text())
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("webm"))
-        self.assertFalse(visible(inspector.format_warning, inspector))
+        self.assertFalse(visible(inspector.format_warning, inspector.export_options))
 
     def test_a_short_gif_gets_none(self):
         self.load(self.clip)
         inspector = self.window.inspector
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("gif"))
-        self.assertFalse(visible(inspector.format_warning, inspector))
+        self.assertFalse(visible(inspector.format_warning, inspector.export_options))
 
     def test_exporting_makes_the_chosen_format(self):
         self.load(self.clip)
         self.window.output_dir = self.tmp / "exports"
         inspector = self.window.inspector
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("webm"))
-        self.window.export_current()
+        self.window.export_files([self.window.current])
         self.assertTrue(self.window.queue.wait(TIMEOUT))
         job = self.window.queue.jobs[-1]
         self.assertEqual(job.state.value, "Done", job.error)
-        self.assertEqual(job.output.name, "clip (phone).webm")
+        self.assertEqual(job.output.name, "clip (edited).webm")
         self.assertIn("webm", job.summary.lower())
 
     def test_exporting_a_gif_and_a_file_size(self):
@@ -408,12 +409,12 @@ class WindowTests(unittest.TestCase):
         self.window.output_dir = self.tmp / "exports-gif"
         inspector = self.window.inspector
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("gif"))
-        self.window.export_current()
+        self.window.export_files([self.window.current])
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("mp4"))
         inspector.crf_box.setCurrentIndex(inspector.crf_box.findData("fit"))
         inspector.limit_spin.setValue(0.5)
         inspector.limit_box.setCurrentIndex(inspector.limit_box.count() - 1)
-        self.window.export_current()
+        self.window.export_files([self.window.current])
         self.assertTrue(self.window.queue.wait(TIMEOUT))
         gif, sized = self.window.queue.jobs[-2:]
         self.assertEqual((gif.state.value, gif.output.suffix), ("Done", ".gif"))
@@ -427,7 +428,7 @@ class WindowTests(unittest.TestCase):
             duration=7200.0, width=1920, height=1080, has_audio=True, fps=30.0)
         inspector = self.window.inspector
         inspector.crf_box.setCurrentIndex(inspector.crf_box.findData("fit"))
-        self.window.export_current()
+        self.window.export_files([self.window.current])
         self.assertTrue(self.window.queue.wait(TIMEOUT))
         job = self.window.queue.jobs[-1]
         self.assertEqual(job.state.value, "Failed")
@@ -437,8 +438,11 @@ class WindowTests(unittest.TestCase):
         self.load(self.clip, self.second)
         inspector = self.window.inspector
         inspector.format_box.setCurrentIndex(inspector.format_box.findData("gif"))
-        self.window.join_clips()
-        self.assertIn("GIF", self.window.statusBar().currentMessage())
+        self.window.set_one_video(True)
+        window = self.window.build_export("gif")
+        self.assertIn("GIF", window.problem.text())
+        self.assertFalse(window.export_button.isEnabled())
+        self.window.finish_export(False)
         self.assertEqual(self.window.queue.jobs, [])
 
     def test_the_summary_in_the_queue_names_the_format(self):
@@ -468,7 +472,7 @@ class WindowTests(unittest.TestCase):
 
     def test_the_action_has_its_shortcut_and_name(self):
         self.assertEqual(self.window.frame_action.shortcut().toString(), "Ctrl+Shift+S")
-        self.assertIn("Save frame", self.window.frame_action.text())
+        self.assertIn("Save this picture", self.window.frame_action.text())
         self.assertIn("Ctrl+Shift+S", self.window.frame_action.toolTip())
 
     def test_it_needs_a_picture(self):
@@ -488,7 +492,7 @@ class WindowTests(unittest.TestCase):
         item = self.window.current
         new = item.settings.copy()
         new.edit.look = "bw"
-        new.edit.resolution = 720
+        new.edit.resolution, new.edit.aspect = 720, (9, 16)
         self.window.push_settings(new, "Look")
         target = self.tmp / "shot.png"
         target.unlink(missing_ok=True)
@@ -611,20 +615,24 @@ class WindowTests(unittest.TestCase):
             self.close(window)
         fetch.assert_not_called()
 
-    def test_the_help_menu_has_the_switch_and_it_starts_on(self):
+    def test_settings_have_the_switch_and_it_starts_on(self):
         action = self.window.updates_action
         self.assertEqual(
             (action.text(), action.isCheckable(), action.isChecked()),
-            ("Check for updates", True, True))
-        menus = {a.text().replace("&", ""): a.menu() for a in self.window.menuBar().actions()}
-        self.assertIn(action, menus["Help"].actions())
+            ("Look for new versions", True, True))
+        from PySide6.QtWidgets import QCheckBox
+        settings = self.window.build_settings()
+        box = next(b for b in settings.findChildren(QCheckBox) if b.text() == action.text())
+        box.click()  # Settings and the switch are the same thing
+        self.assertFalse(action.isChecked())
+        self.assertFalse(self.window.check_updates)
 
     def test_a_newer_version_shows_a_small_banner_with_two_buttons(self):
         self.assertFalse(self.window.update_banner.isVisible())
         self.assertEqual(self.check(), 1)
         banner = self.window.update_banner
         self.assertTrue(banner.isVisible())
-        self.assertEqual(self.window.update_label.text(), f"{APP_NAME} 99.0.0 is available")
+        self.assertEqual(self.window.update_label.text(), "Version 99.0.0 is out")
         self.assertEqual(
             (self.window.update_download.text(), self.window.update_skip.text()),
             ("Download", "Not now"))

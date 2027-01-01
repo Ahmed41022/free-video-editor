@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QToolButton,
-    QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from .. import diagnostics, i18n
@@ -25,12 +27,17 @@ class QueueBridge(QObject):
     jobUpdated = Signal(object)
 
 
+def about(seconds: float) -> str:
+    """A time that is a guess: without tenths, and in words when it is nearly over."""
+    return tr("a few seconds") if seconds < 5 else format_time(round(seconds)).rsplit(".", 1)[0]
+
+
 def status_text(job: Job) -> str:
     if job.state is JobState.RUNNING:
         remaining = job.remaining_seconds()
         parts = [f"{job.progress:.0%}"]
         if remaining is not None:
-            parts.append(tr("{time} left", time=format_time(remaining)))
+            parts.append(tr("{time} left", time=about(remaining)))
         if tr(CPU_FALLBACK_NOTE) in job.note:
             parts.append(tr("the graphics card failed, trying the CPU"))
         return join_parts(parts)
@@ -41,11 +48,10 @@ def status_text(job: Job) -> str:
             "Failed: {error}",
             error=job.error.splitlines()[-1] if job.error else tr("unknown error"))
     if job.state is JobState.DONE and job.output:
-        return join_parts(
-            [
-                tr("Saved as {name}", name=isolate(job.output.name)),
-                *([job.note] if job.note else [])
-            ])
+        name, folder = isolate(job.output.name), job.output.parent.name
+        saved = tr("Saved as {name} in {folder}", name=name,
+                   folder=isolate(folder)) if folder else tr("Saved as {name}", name=name)
+        return join_parts([saved, *([job.note] if job.note else [])])
     return job.state.label
 
 
@@ -66,10 +72,19 @@ def details_box(job: Job, parent: Optional[QWidget] = None) -> QMessageBox:
     return box
 
 
+def show_in_folder(path: Path) -> None:
+    """Open the folder `path` is in, with the file chosen where that is possible."""
+    if sys.platform == "win32" and path.exists():
+        subprocess.Popen(f'explorer /select,"{path}"')
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
+
 class JobRow(QFrame):
     cancelRequested = Signal(int)
     detailsRequested = Signal(int)
     pauseRequested = Signal()
+    retryRequested = Signal(int)
 
     def __init__(self, job: Job, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -77,10 +92,13 @@ class JobRow(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
         text = QVBoxLayout()
-        text.setSpacing(2)
-        self.title = QLabel(join_parts([job.title, job.summary], "  ·  "))
         self.status = QLabel()
         self.status.setObjectName("muted")
+        text.setSpacing(2)
+        self.title = QLabel(join_parts([job.title, job.summary], "  ·  "))
+        self.title.setToolTip(self.title.text())
+        for label in (self.title, self.status):
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         if i18n.is_rtl():
             # A title that starts with Latin letters and a status in Arabic must line up on the
             # same edge.
@@ -99,6 +117,8 @@ class JobRow(QFrame):
         self.details_button = QPushButton(tr("Details"))
         self.details_button.setToolTip(tr("See what went wrong and where the log is"))
         self.details_button.clicked.connect(lambda: self.detailsRequested.emit(self.job_id))
+        self.retry_button = QPushButton(tr("Try again"))
+        self.retry_button.clicked.connect(lambda: self.retryRequested.emit(self.job_id))
         self.open_button = QToolButton()
         self.open_button.setIcon(icons.icon("open"))
         self.open_button.setToolTip(tr("Show in folder"))
@@ -115,13 +135,13 @@ class JobRow(QFrame):
         actions_row = QHBoxLayout(actions)
         actions_row.setContentsMargins(0, 0, 0, 0)
         actions_row.setSpacing(4)
-        for button in (self.details_button, self.open_button, self.pause_button,
+        for button in (self.retry_button, self.details_button, self.open_button, self.pause_button,
                        self.cancel_button):
             actions_row.addWidget(button)
         actions_row.addStretch(1)
         actions.setFixedWidth(
             max(
-                self.details_button.sizeHint().width(),
+                self.details_button.sizeHint().width() + self.retry_button.sizeHint().width() + 4,
                 self.open_button.sizeHint().width() + self.cancel_button.sizeHint().width() + 4))
         layout.addWidget(actions)
         self.output: Optional[Path] = None
@@ -137,6 +157,7 @@ class JobRow(QFrame):
             self.status.setToolTip(job.error)
         self.output = job.output
         self.details_button.setVisible(job.state is JobState.FAILED)
+        self.retry_button.setVisible(job.state is JobState.FAILED)
         self.open_button.setVisible(job.state is JobState.DONE)
         self.cancel_button.setVisible(not job.state.finished)
         paused = job.state is JobState.PAUSED
@@ -149,8 +170,8 @@ class JobRow(QFrame):
                 tr("Resume the whole queue") if paused else tr("Pause the whole queue"))
 
     def _open(self) -> None:
-        if self.output and self.output.exists():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output.parent)))
+        if self.output:
+            show_in_folder(self.output)
 
 
 class QueuePanel(QFrame):
@@ -180,6 +201,10 @@ class QueuePanel(QFrame):
         self.pause_button.clicked.connect(self.toggle_pause)
         cancel_all = QPushButton(tr("Cancel all"))
         cancel_all.clicked.connect(self.queue.cancel_all)
+        self.retry_button = QPushButton()
+        self.retry_button.clicked.connect(lambda: self.retry())
+        self.retry_button.hide()
+        header.addWidget(self.retry_button)
         header.addWidget(self.pause_button)
         header.addWidget(clear)
         header.addWidget(cancel_all)
@@ -187,6 +212,7 @@ class QueuePanel(QFrame):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         holder = QWidget()
         self.list_layout = QVBoxLayout(holder)
         self.list_layout.setContentsMargins(0, 0, 0, 0)
@@ -211,6 +237,7 @@ class QueuePanel(QFrame):
             row.cancelRequested.connect(self.queue.cancel)
             row.detailsRequested.connect(self.show_details)
             row.pauseRequested.connect(self.toggle_pause)
+            row.retryRequested.connect(self.retry)
             self.rows[job.id] = row
             self.list_layout.insertWidget(self.list_layout.count() - 1, row)
         row.update_job(job)
@@ -228,6 +255,20 @@ class QueuePanel(QFrame):
         else:
             self.queue.pause()
 
+    def retry(self, job_id: Optional[int] = None) -> None:
+        """Export again what failed: one job, or all of them."""
+        for job in list(self.queue.jobs):
+            if job.state is JobState.FAILED and job_id in (None, job.id):
+                again = Job(
+                    job.source, job.settings.copy(), job.output_dir, job.info, quick=job.quick,
+                    clips=list(job.clips))
+                self.queue.remove(job.id)
+                row = self.rows.pop(job.id, None)
+                if row is not None:
+                    row.deleteLater()
+                self.queue.add(again)
+        self._update_summary()
+
     def show_details(self, job_id: int) -> None:
         job = next((j for j in self.queue.jobs if j.id == job_id), None)
         if job is not None:
@@ -242,6 +283,9 @@ class QueuePanel(QFrame):
 
     def _update_summary(self) -> None:
         jobs = self.queue.jobs
+        failures = sum(j.state is JobState.FAILED for j in jobs)
+        self.retry_button.setVisible(failures > 1)
+        self.retry_button.setText(tr("Try the {n} failed again", n=failures))
         paused = self.queue.paused
         self.pause_button.setText(tr("Resume") if paused else tr("Pause"))
         self.pause_button.setEnabled(self.queue.busy)

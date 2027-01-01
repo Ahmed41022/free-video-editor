@@ -11,8 +11,8 @@ from ...core import format_time
 from ...i18n import ntr, tr, trc
 from ...project import OUTPUT_AUDIO, ClipSettings
 from ...timing import (
-    cut_range, normalize_speeds, part_index, remove_part_at, removed_parts, restore_part_at,
-    split_at,
+    MIN_PART, cut_range, normalize_speeds, part_index, remove_part_at, removed_parts,
+    restore_part_at, split_at,
 )
 from ...video.hide import MAX_HIDES, SMALLEST_AREA, HideArea
 from ..inspector.extras import PART_SPEEDS
@@ -61,6 +61,7 @@ class EditingMixin:
         if self.current:
             new = self.current.settings.copy()
             new.edit.pos_x, new.edit.pos_y = pos_x, pos_y
+            self.statusBar().clearMessage()
             self.push_settings(new, tr("Move crop"), final=False)
 
     def _overlay_picked(self, kind: str, index: int) -> None:
@@ -91,7 +92,7 @@ class EditingMixin:
     def text_time_at_playhead(self, which: str) -> None:
         """Make the playhead the start or end of the selected text."""
         item, index = self.current, self.inspector.captions.selected
-        if item is None or index < 0 or index >= len(item.settings.edit.texts):
+        if item is None or self.whole or not 0 <= index < len(item.settings.edit.texts):
             return
         t = self._overlay_time(item)
         if t is None:
@@ -119,13 +120,13 @@ class EditingMixin:
             self.push_settings(new, tr("Zoom"), final=False)
 
     def _timeline_trim(self, start: Optional[float], end: Optional[float]) -> None:
-        if self.current:
+        if self.current and not self.whole:
             new = self.current.settings.copy()
             new.edit.start, new.edit.end = start, end
             self.push_settings(new, tr("Trim"), final=False)
 
     def _timeline_keep(self, keep: list) -> None:
-        if self.current:
+        if self.current and not self.whole:
             new = self.current.settings.copy()
             new.edit.keep = list(keep)
             self.push_settings(new, trc("undo", "Cut"), final=False)
@@ -134,7 +135,7 @@ class EditingMixin:
         """Split, cut out ("remove") or put back ("restore") the part at `t` (default: the
         playhead), or put back every cut part ("restore_all")."""
         item = self.current
-        if item is None or item.info is None or not item.info.duration:
+        if item is None or item.info is None or not item.info.duration or self.whole:
             return
         duration = item.info.duration
         t = self.player.position if t is None else t
@@ -151,6 +152,7 @@ class EditingMixin:
                 tr("Drag over a part on the timeline to mark it, then cut it out."))
         elif action == "restore":
             new_keep, label, problem = restore_part_at(keep, t, duration), tr("Put back part"), ""
+            self.statusBar().showMessage(tr("Put back. Ctrl+Z cuts it again."), 4000)
         else:
             new_keep, label, problem = [], tr("Put back all parts"), ""
         if new_keep == keep:
@@ -221,6 +223,8 @@ class EditingMixin:
     def cut_out(self) -> None:
         """Cut out the marked part, or the piece under the playhead."""
         item, mark = self.current, self.timeline.mark
+        if self.whole:
+            return
         if mark is None:
             self.cut_at("remove")
             return
@@ -234,6 +238,11 @@ class EditingMixin:
             new = item.settings.copy()
             new.edit.keep = keep
             self.push_settings(new, tr("Cut out part"))
+
+    def play_marked(self) -> None:
+        """Play the marked part, and stop at its end."""
+        if self.timeline.mark is not None:
+            self.player.play_range(*self.timeline.mark)
 
     def keep_marked(self) -> None:
         """Cut off everything before and after the marked part."""
@@ -323,11 +332,12 @@ class EditingMixin:
         area.x, area.y = round(max(place.x(), 0.0), 4), round(max(place.y(), 0.0), 4)
         area.width = round(min(max(place.width(), SMALLEST_AREA), 1 - area.x), 4)
         area.height = round(min(max(place.height(), SMALLEST_AREA), 1 - area.y), 4)
+        self.statusBar().clearMessage()
         self.push_settings(new, tr("Move a hidden area"), final=False)
 
     def _hide_time(self, index: int, which: str) -> None:
         item = self.current
-        if item is None or index >= len(item.settings.edit.hides):
+        if item is None or self.whole or index >= len(item.settings.edit.hides):
             return
         t, new = round(self.player.position, 3), item.settings.copy()
         area = new.edit.hides[index]
@@ -362,7 +372,15 @@ class EditingMixin:
         item = self.current
         if item is None or item.info is None or not item.info.duration:
             return
-        self.trim_at(which, self.player.position)
+        if self.whole:
+            return
+        mark, t = self.timeline.mark, self.player.position
+        if mark is not None:  # while a part is marked, the keys move its ends
+            a, b = (t, mark[1]) if which == "start" else (mark[0], t)
+            if b - a >= MIN_PART:
+                self.timeline.set_mark((a, b))
+            return
+        self.trim_at(which, t)
 
     def trim_at(self, which: str, t: float) -> None:
         item = self.current
@@ -399,7 +417,6 @@ class EditingMixin:
                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
             self.user_presets[name] = settings.to_dict()
-            self.inspector.set_presets(self.user_presets)
             self._save_preferences()
             self.statusBar().showMessage(
                 tr("Saved “{name}”. You find it under Export.", name=name), 4000)

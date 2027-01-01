@@ -68,11 +68,14 @@ class ShortcutsMixin:
             Qt.Key.Key_B: self.compare_button.click,
             Qt.Key.Key_Home: lambda: self.player.seek(self.current.settings.edit.start or 0.0),
         }
+        arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down)
+        if focus is self.view and key in arrows and self.view.takes_arrows():
+            return super().eventFilter(obj, event)
         if key == Qt.Key.Key_Delete:
             if focus is self.media_list:
                 self.remove_selected()
                 return True
-            if self.timeline.mark is not None:
+            if self.timeline.mark is not None and not self.whole:
                 self.cut_out()
                 return True
         if key == Qt.Key.Key_Escape and self.timeline.mark is not None:

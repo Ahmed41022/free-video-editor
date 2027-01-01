@@ -97,6 +97,7 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         tempclean.mark_owner(
             self.tmpdir)  # so a later start doesn't sweep this folder up while the window is open
         self.closed = False
+        self._told: set[int] = set()  # the exports whose end was said in a message
         self._folder_labels: list = []  # where else the exports' folder is shown
         # closing to start the app again, after the user agreed to stop exports
         self._restarting = False

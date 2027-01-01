@@ -386,8 +386,8 @@ class LoadingTests(WindowCase):
             item = self.window.items[0]
             self.assertTrue(self.loaded(item), "the file is stuck on Loading…")
         self.assertEqual(item.error, "Reading this file took too long")
-        self.assertIn("Reading this file took too long", item.list_item.text())
-        self.assertNotIn("Loading", item.list_item.text())
+        self.assertIn("Reading this file took too long", item.note)
+        self.assertNotIn("Loading", item.note)
 
     def test_any_other_failure_also_ends_loading(self):
         with mock.patch("video_converter.ui.main_window.library.probe_file",
@@ -594,6 +594,7 @@ class ClosingTests(WindowCase):
             for name in ("e.mp4", "d.mp4"):
                 self.window.media_list.setCurrentRow(
                     [i.path.name for i in self.window.items].index(name))
+                self.window.select_only_current()
                 self.window.remove_selected()
             gate.set()
             self.window.loader.shutdown(wait=True)

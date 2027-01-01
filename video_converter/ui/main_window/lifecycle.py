@@ -66,6 +66,11 @@ class LifecycleMixin:
             self.add_paths(paths)
 
     def closeEvent(self, event) -> None:
+        if self.recorder is not None and not self._restarting:
+            self._close_after_recording = True  # keep what was said, then close
+            self.stop_recording()
+            event.ignore()
+            return
         if self.queue.busy and not self._restarting:
             answer = QMessageBox.question(
                 self, tr("Exports still running"),

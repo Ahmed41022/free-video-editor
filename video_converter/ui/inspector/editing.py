@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QSlider, QWidget
 
 from ...core import AUDIO_EXTENSIONS, format_time, parse_time
 from ...i18n import join_parts, tr
-from ...project import OUTPUT_AUDIO, OUTPUT_VIDEO, PRESETS, ClipSettings
+from ...project import OUTPUT_VIDEO, ClipSettings
 from ...timing import output_duration, removed_parts
 from ...video import ADJUSTMENTS
 from .widgets import _db_text, _short_name
@@ -147,23 +147,3 @@ class EditingMixin:
             return
         self.trim_error.hide()
         self._edit(lambda s: setattr(s.edit, which, value), tr("Trim"))
-
-    def _preset_chosen(self, index: int) -> None:
-        data = self.preset_box.itemData(index)
-        if self._updating or data is None or self.settings is None:
-            return
-        kind, name = data
-        from ...project import apply_preset, apply_to
-
-        if kind == "builtin":
-            new = apply_preset(self.settings, PRESETS[name], self._has_picture)
-        else:
-            new = apply_to(self.settings, ClipSettings.from_dict(self.user_presets[name]))
-            if not self._has_picture:
-                new.output = OUTPUT_AUDIO
-        self.settings = new
-        self.settingsEdited.emit(
-            new.copy(), tr("Preset: {name}", name=tr(name) if kind == "builtin" else name), True)
-        self._updating = True
-        self.preset_box.setCurrentIndex(0)
-        self._updating = False

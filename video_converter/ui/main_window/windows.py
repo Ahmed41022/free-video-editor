@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from ... import autoupdate, destinations, i18n
 from ...core import format_time
@@ -17,12 +17,15 @@ from ...project import OUTPUT_AUDIO, OUTPUT_VIDEO, ClipSettings
 from ...speech_models import MODELS, delete_model, is_downloaded
 from ...timing import output_duration
 from ...video import fit_summary, plan_geometry
+from ...video.fit import edit_fit
 from ...video.quick import why_not
 from ..export_window import ExportWindow
+from ..parts import repolish
+from ..queue_panel import about
 from ..search import Entry, SearchWindow
 from ..settings_window import SettingsWindow
 from .commands import SettingsCommand
-from .items import MediaItem
+from .items import MediaItem, new_settings
 
 DESTINATION_KEY = "lastDestination"
 GPU_KEY = "useGraphicsCard"
@@ -35,8 +38,21 @@ class WindowsMixin:
         self.export_window: Optional[ExportWindow] = None
         self._plan: dict[MediaItem, ClipSettings] = {}  # the settings the Export window works on
         self._plan_key: Optional[str] = None
+        self._export_this = False  # "Only this file" was chosen last time, in this work
+        self._shaped: dict[MediaItem, bool] = {}  # files whose shape is only for this export
+        self._continue: Optional[tuple[str, str]] = None  # back to Export after placing the crop
+        self._batch: set[int] = set()  # the exports that are counted together
 
     # ----- Export
+
+    def continue_export(self) -> None:
+        """Back to the Export window, after the crop was placed."""
+        destination, which = self._continue or ("", "")
+        self.open_export(destination, which)
+
+    def _stop_continuing(self) -> None:
+        self._continue = None
+        self.continue_button.hide()
 
     def open_export(self, destination: str = "", which: str = "") -> None:
         """Ask where the video is going, and export it. Nothing of the files changes until Export
@@ -44,6 +60,7 @@ class WindowsMixin:
         if self.at_home or self.current is None or self.export_window is not None:
             return
         self.player.pause()
+        self._stop_continuing()
         window = self.build_export(destination if isinstance(destination, str) else "", which)
         accepted = window.exec() == QDialog.DialogCode.Accepted
         self.finish_export(accepted)
@@ -60,23 +77,34 @@ class WindowsMixin:
         }
         if len(self.items) == 1:
             counts = {"all": 0, "selected": 0, "this": 1}
-        if which not in counts or not counts[which]:
-            which = "all" if len(selected) == len(self.items) > 1 else (
-                "selected" if counts["selected"] else "this")
-        window.set_which(counts, which, self._one_video_text() if self.one_video else "")
+        if not counts.get(which):  # all of them, unless some were picked out (or asked for before)
+            which = "selected" if counts["selected"] else (
+                "this"
+                if self._export_this and counts["this"] else "all" if counts["all"] else "this")
+        window.set_which(
+            counts, which,
+            self._one_video_text() if self.one_video else "", self.current.path.stem)
         window.set_own(list(self.user_presets))
         window.changed.connect(self._export_changed)
         window.presetChosen.connect(self._export_own)
         window.savePresetRequested.connect(self._save_own_destination)
         window.cropRequested.connect(self._export_crop)
+        window.folderRequested.connect(
+            lambda: self.choose_output_folder(window, window.folder_button))
+        last = self._saved_text(DESTINATION_KEY, "phone")
+        if not destination and last in BY_KEY and destinations.matches(BY_KEY[last],
+                                                                       self.current.settings):
+            destination = last  # (two of them can set the same)
         key = destination or next(
             (
                 d.key
                 for d in destinations.DESTINATIONS if d.key != "same" and destinations.matches(
                     d, self.current.settings) and destinations.suits(d, self.current.info)), "")
         if not key:
-            plain = destinations.matches(BY_KEY["same"], self.current.settings)
-            last = self._saved_text(DESTINATION_KEY, "phone")
+            plain = new_settings().edit
+            plain = all(
+                getattr(self.current.settings.edit, name) == getattr(plain, name)
+                for name in EXPORT_FIELDS)
             key = (last if last in BY_KEY else "phone") if plain else ""
         if key and not destinations.suits(BY_KEY[key], self.current.info):
             key = "sound" if destinations.suits(BY_KEY["sound"], self.current.info) else ""
@@ -109,14 +137,23 @@ class WindowsMixin:
             if self._plan_key != chosen.key:
                 window.shape_box.blockSignals(True)
                 window.shape_box.setChecked(
-                    destinations.suggests_shape(chosen, self.current.settings))
+                    any(destinations.suggests_shape(chosen, f.settings) for f in self.items))
                 window.shape_box.blockSignals(False)
                 self._plan_key = chosen.key
             shape = window.shape_box.isChecked()
+            self._shaped = {}
             for item in self.items:
                 if destinations.suits(chosen, item.info):
-                    self._plan[item] = destinations.apply(chosen, self._base_of(item), shape)
+                    # A shape that was chosen for a file is never replaced.
+                    own = shape and self._needs_shape(chosen, item)
+                    self._shaped[item] = own
+                    self._plan[item] = destinations.apply(chosen, self._base_of(item), own)
         self._show_plan()
+
+    @staticmethod
+    def _needs_shape(chosen, item: MediaItem) -> bool:
+        return item.settings.edit.aspect is None and destinations.wants_other_shape(
+            chosen, item.settings, item.info)
 
     def _base_of(self, item: MediaItem) -> ClipSettings:
         """A file's edits, with the options about exporting that were set in this window."""
@@ -151,29 +188,51 @@ class WindowsMixin:
         problem = self._export_problem(files)
         chosen = window.destination
         shape = ""
-        if chosen is not None and any(destinations.wants_other_shape(chosen, f.settings, f.info)
-                                      for f in files):
-            shape = tr("Make it {shape}", shape=isolate("{}:{}".format(*chosen.shape)))
+        if chosen is not None and chosen.shape:
+            without = sum(self._needs_shape(chosen, f) for f in files)
+            name = isolate("{}:{}".format(*chosen.shape))
+            if without == 1 and len(files) == 1:
+                shape = tr("Make it {shape}", shape=name)
+            elif without:
+                shape = ntr(without, "Make {n} file {shape}", "Make {n} files {shape}", shape=name)
         quick: Optional[str] = None
         if chosen is not None and chosen.key == "same" and not self.one_video:
             reasons = [why_not(f.settings.edit, f.info, f.path) for f in files if f.info]
-            if len(files) == 1 or "" in reasons:
-                quick = next((why for why in reasons if why), "")
+            if len(files) == 1:
+                quick = reasons[0] if reasons else None
+            elif "" in reasons:
+                quick = ""
         joined = self.one_video and len(self.items) > 1
+        fast = quick == "" and window.quick_box.isChecked()
+        count = len(files) - len(self._too_long(files))
+        if joined or len(self.items) == 1:
+            button = tr("Export")
+        elif len(files) == 1:
+            button = tr("Export 1 of {n}", n=len(self.items))
+        else:
+            button = ntr(max(count, 1), "Export {n} file", "Export {n} files")
+        folder = isolate(str(self.output_dir)) if self.output_dir else tr("next to the original")
         window.show_state(
-            self._plan_text(
-                files, quick is not None and window.quick_box.isChecked() and not quick), problem,
-            tr("Export") if joined or len(files) == 1 else ntr(
-                len(files), "Export {n} file", "Export {n} files"), not problem, shape, quick)
+            self._plan_text(files, fast), problem, button, not problem, shape, quick,
+            tr("Saved in: {folder}", folder=folder))
+
+    def _too_long(self, files: list[MediaItem]) -> list[MediaItem]:
+        """The files that can't be made small enough; they are left out when there are others."""
+        if self.one_video or len(files) < 2:
+            return []
+        return [
+            f for f in files if f.info is not None and not f.error
+            and self._plan[f].output == OUTPUT_VIDEO and fit_summary(self._plan[f].edit, f.info)[1]
+        ]
 
     def _export_problem(self, files: list[MediaItem]) -> str:
         if not files:
             return tr("There is no file to export.")
+        loading = sum(item.loading for item in files)
+        if loading:
+            return tr(
+                "Reading the files: {n} of {total}…", n=len(files) - loading, total=len(files))
         for item in files:
-            if item.loading:
-                return tr(
-                    "{name} is still loading; try again in a moment.",
-                    name=isolate(item.path.name))
             if item.error and (len(files) == 1 or self.one_video):
                 return tr(
                     "Can't export {name}: {error}", name=isolate(item.path.name), error=item.error)
@@ -189,9 +248,10 @@ class WindowsMixin:
                     "{name} has no picture, so it can't be part of a video.",
                     name=isolate(silent.path.name))
         elif plan.output == OUTPUT_VIDEO:
-            text, bad = fit_summary(plan.edit, files[0].info) if files[0].info else ("", False)
-            if bad:
-                return text
+            good = [f for f in files if f.info is not None and not f.error]
+            bad = [t for t, no in (fit_summary(self._plan[f].edit, f.info) for f in good) if no]
+            if bad and len(bad) == len(good):
+                return bad[0]
         elif len(files) == 1 and not files[0].info.has_audio and not plan.edit.voices:
             return tr("This file has no sound.")
         return ""
@@ -203,7 +263,8 @@ class WindowsMixin:
 
     def _plan_text(self, files: list[MediaItem], quick: bool) -> str:
         """What comes out: how long, how big, how large."""
-        good = [f for f in files if f.info is not None and not f.error]
+        long = self._too_long(files)
+        good = [f for f in files if f.info is not None and not f.error and f not in long]
         if not good:
             return ""
         plan, info = self._plan[good[0]], good[0].info
@@ -212,14 +273,19 @@ class WindowsMixin:
             length = sum(self.whole_lengths() or [0.0])
         else:
             length = sum(
-                output_duration(self._plan[f].edit.segments(f.info.duration), plan.edit.speed)
-                or 0.0 for f in good)
+                output_duration(
+                    self._plan[f].edit.segments(f.info.duration), self._plan[f].edit.speed) or 0.0
+                for f in good)
         parts = []
         if len(good) > 1 and not joined:
             parts.append(ntr(len(good), "{n} file", "{n} files"))
         parts.append(format_time(length))
-        if quick:
+        copied = sum(not why_not(f.settings.edit, f.info, f.path) for f in good) if quick else 0
+        if copied == len(good):
             parts.append(tr("copied in a few seconds"))
+        elif copied:
+            parts.append(ntr(copied, "{n} file is copied", "{n} files are copied"))
+            parts.append(ntr(len(good) - copied, "{n} is made again", "{n} are made again"))
         elif plan.output == OUTPUT_AUDIO:
             parts.append("MP3")
         elif info.has_video:
@@ -235,7 +301,34 @@ class WindowsMixin:
                 parts.append(
                     tr("under {n:g} MB each", n=plan.edit.target_mb) if len(good) > 1
                     and not joined else tr("under {n:g} MB", n=plan.edit.target_mb))
-        broken = len(files) - len(good)
+        smaller = [
+            f for f in good
+            if self._plan[f].output == OUTPUT_VIDEO and f.info.has_video and plan.edit.target_mb >
+            0 and not joined and edit_fit(self._plan[f].edit, f.info)[1].short
+        ]
+        if smaller:
+            parts.append(
+                tr("made smaller to fit") if len(good) == 1 else ntr(
+                    len(smaller), "{n} file gets a smaller picture to fit",
+                    "{n} files get a smaller picture to fit"))
+        chosen = self.export_window.destination
+        if chosen is not None and chosen.shape and plan.output == OUTPUT_VIDEO:
+            own = sum(
+                f.settings.edit.aspect is not None
+                and destinations.wants_other_shape(chosen, f.settings, f.info) for f in good)
+            if own:
+                parts.append(
+                    ntr(
+                        own, "{n} file keeps the shape you chose",
+                        "{n} files keep the shape you chose"))
+        if long:
+            names = ", ".join(isolate(f.path.name) for f in long[:3])
+            parts.append(
+                ntr(
+                    len(long), "{n} file is too long for that and is left out: {names}",
+                    "{n} files are too long for that and are left out: {names}",
+                    names=names + ("…" if len(long) > 3 else "")))
+        broken = len(files) - len(good) - len(long)
         if broken:
             parts.append(
                 ntr(
@@ -262,9 +355,11 @@ class WindowsMixin:
     def _export_crop(self) -> None:
         """Back to the picture, with the destination's shape, to place the crop."""
         chosen, files = self.export_window.destination, self._export_files()
+        which = self.export_window.which
+        needing = [item for item in files if self._needs_shape(chosen, item)]
         self.export_window.reject()
         changes = []
-        for item in files:
+        for item in needing:
             new = item.settings.copy()
             new.edit.aspect = chosen.shape
             if new != item.settings:
@@ -274,8 +369,11 @@ class WindowsMixin:
                 SettingsCommand(
                     self, *changes[0], tr("Change shape"), mergeable=False, reveal=False,
                     others=changes[1:]))
-        self.store.setValue(DESTINATION_KEY, chosen.key)
+        self._continue = (chosen.key, which)
+        self.continue_button.show()
         self.show_tool("shape")
+        self.statusBar().showMessage(
+            tr("Drag the box over what should be in the picture, then continue to export."), 8000)
 
     def finish_export(self, accepted: bool) -> None:
         """Take the options back from the window, and start the exports if it said so."""
@@ -283,46 +381,63 @@ class WindowsMixin:
         if window is None:
             return
         files, chosen = self._export_files(), window.destination
+        long = self._too_long(files)
+        files = [item for item in files if item not in long]
         quick = (
             chosen is not None and chosen.key == "same" and not self.one_video
             and window.quick_box.isChecked() and window.quick_box.isEnabled())
         plan, self._plan = self._plan, {}
+        shaped, self._shaped = self._shaped, {}
+        which = window.which
         window.release()
         self.export_window = None
         window.deleteLater()
         if accepted:
+            self._export_this = which == "this" and len(self.items) > 1
             if chosen is not None:
                 self.store.setValue(DESTINATION_KEY, chosen.key)
-            changes = [
-                (item, item.settings, plan[item]) for item in files if plan[item] != item.settings
-            ]
+            changes = []
+            for item in files:
+                kept = plan[item].copy()
+                if shaped.get(item):  # the shape was for this export, not for the file
+                    kept.edit.aspect = item.settings.edit.aspect
+                if kept != item.settings:
+                    changes.append((item, item.settings, kept))
             if changes:
                 self.merge_open = False
                 self.undo_stack.push(
                     SettingsCommand(
                         self, *changes[0], tr("Export options"), mergeable=False, reveal=False,
                         others=changes[1:]))
-            self.export_files(files, quick)
+            self.export_files(files, quick, plan)
         if self.current is not None:
             self._show_settings(self.current)
 
-    def export_files(self, files: list[MediaItem], quick: bool = False) -> None:
-        """Put `files` in the export queue: as one video in that mode, else each on its own."""
+    def export_files(
+            self, files: list[MediaItem], quick: bool = False,
+            plan: Optional[dict[MediaItem, ClipSettings]] = None) -> None:
+        """Put `files` in the export queue: as one video in that mode, else each on its own. With
+        `quick` the ones that can be are copied. `plan` has their settings for this export, when
+        they are not just the files' own."""
+        plan = plan or {item: item.settings for item in files}
         if self.one_video and len(files) > 1:
-            clips = [Clip(item.path, item.settings.copy(), item.info) for item in files]
+            clips = [Clip(item.path, plan[item].copy(), item.info) for item in files]
             jobs = [
                 Job(
-                    files[0].path, files[0].settings.copy(), self.output_dir, files[0].info,
+                    files[0].path, plan[files[0]].copy(), self.output_dir, files[0].info,
                     clips=clips)
             ]
         else:
             jobs = [
-                Job(item.path, item.settings.copy(), self.output_dir, item.info, quick=quick)
-                for item in files if not item.error and not item.loading
+                Job(
+                    item.path, plan[item].copy(), self.output_dir, item.info, quick=quick
+                    and not why_not(item.settings.edit, item.info, item.path)) for item in files
+                if not item.error and not item.loading
             ]
         queued = self._queue_jobs(jobs)
         if queued:
             self.exports_button.show()
+        if queued and not any(job.state.finished for job in queued):  # (one can fail at once)
             self.statusBar().showMessage(
                 tr("Exporting {name}…", name=isolate(queued[0].source.name)) if len(queued) == 1
                 else ntr(len(queued), "Exporting {n} file…", "Exporting {n} files…"), 4000)
@@ -344,28 +459,40 @@ class WindowsMixin:
         jobs = list(self.queue.jobs)
         self.exports_button.setVisible(bool(jobs))
         if not jobs:
+            self._batch = set()
             self.exports_window.hide()
             return
         running = [j for j in jobs if j.state in (JobState.RUNNING, JobState.PAUSED)]
         waiting = sum(j.state is JobState.QUEUED for j in jobs)
-        failed = sum(j.state is JobState.FAILED for j in jobs)
-        over = sum(j.state.finished for j in jobs)
-        icon = "export"
-        if self.queue.paused and (running or waiting):
+        busy = bool(running or waiting)
+        if busy:
+            # Only what is exported in one go is counted, not what was finished before it.
+            if not any(j.id in self._batch and not j.state.finished for j in jobs):
+                self._batch = set()
+            self._batch |= {j.id for j in jobs if not j.state.finished}
+        batch = [j for j in jobs if j.id in self._batch] or jobs
+        failed = sum(j.state is JobState.FAILED for j in batch)
+        over = sum(j.state.finished for j in batch)
+        icon, name = "export", "status"
+        if self.queue.paused and busy:
             text, icon = tr("Exporting is paused"), "pause"
-        elif running or waiting:
+        elif busy:
             remaining = [t for j in running if (t := j.remaining_seconds()) is not None]
-            text = tr("Exporting") if len(jobs) == 1 else tr(
-                "Exporting {n} of {total}", n=min(over + 1, len(jobs)), total=len(jobs))
+            text = tr("Exporting") if len(batch) == 1 else tr(
+                "Exporting {n} of {total}", n=min(over + 1, len(batch)), total=len(batch))
             if remaining and not waiting:
-                text = join_parts([text, tr("{time} left", time=format_time(max(remaining)))])
+                text = join_parts([text, tr("{time} left", time=about(max(remaining)))])
             elif running:
-                share = (over + sum(j.progress for j in running)) / len(jobs)
+                share = (over + sum(j.progress for j in running)) / len(batch)
                 text = join_parts([text, f"{share:.0%}"])
         elif failed:
-            text, icon = ntr(failed, "{n} export failed", "{n} exports failed"), "warning"
+            text = ntr(failed, "{n} export failed", "{n} exports failed")
+            icon, name = "warning", "statusBad"
         else:
             text, icon = tr("Exported"), "check"
+        if self.exports_button.objectName() != name:
+            self.exports_button.setObjectName(name)
+            repolish(self.exports_button)
         self.exports_button.setText(text)
         if self.exports_button.property("iconName") != icon:
             self.exports_button.setProperty("iconName", icon)
@@ -522,25 +649,27 @@ class WindowsMixin:
         if autoupdate.program_folder() is not None:
             window.switch("general", self.auto_update_action)
 
-        label, _ = window.button(
-            "exports", "", tr("Change…"), lambda: self.choose_output_folder(window),
-            tr("Where your finished videos go"))
+        label = window.button(
+            "exports", tr("Where finished videos go"), tr("Change…"),
+            lambda: self.choose_output_folder(window), " ")[2]
         self._folder_labels.append(label)
         window.finished.connect(lambda _result: self._folder_labels.remove(label))
         self._show_output_folder()
-        window.switch("exports", self.gpu_action, self.inspector.gpu_label.text())
+        box = window.switch("exports", self.gpu_action, self.inspector.gpu_label.text())
+        box.setEnabled(self.inspector.gpu_box.isEnabled())
 
         window.switch("previews", self.smooth_action)
 
         for key, model in MODELS.items():
             ready = is_downloaded(model, self.models_root)
             text = f"{model.display_label} ({isolate(model.size_text)})"
-            name, button = window.button(
-                "captions", text,
-                tr("Delete") if ready else tr("Not on this PC"), lambda: None)
-            button.setEnabled(ready)
+            _, button, hint = window.button(
+                "captions", text, tr("Delete"), lambda: None,
+                tr("On this PC") if ready else tr("Not on this PC"))
+            button.setVisible(ready)
             button.clicked.connect(
-                lambda _=False, key=key, button=button: self._delete_model(key, button, window))
+                lambda _=False, key=key, button=button, hint=hint: self._delete_model(
+                    key, button, hint, window))
         window.note(
             "captions",
             tr(
@@ -549,7 +678,7 @@ class WindowsMixin:
         window.finish()
         return window
 
-    def _delete_model(self, key: str, button: QPushButton, parent: QWidget) -> None:
+    def _delete_model(self, key: str, button: QPushButton, hint: QLabel, parent: QWidget) -> None:
         model = MODELS[key]
         answer = QMessageBox.question(
             parent, tr("Delete"),
@@ -565,8 +694,8 @@ class WindowsMixin:
                 parent, tr("Delete"),
                 tr("Couldn't delete it: {reason}", reason=exc.strerror or exc))
             return
-        button.setEnabled(False)
-        button.setText(tr("Not on this PC"))
+        button.hide()
+        hint.setText(tr("Not on this PC"))
 
     def set_gpu_choice(self, on: bool) -> None:
         """The graphics card for exports: for the files that are open, and every one after."""

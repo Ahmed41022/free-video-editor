@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core import QUALITY_PRESETS
-from ...i18n import N_, tr
+from ...i18n import N_, is_rtl, tr
 from ...output import (
     GIF_FPS_CHOICES, GIF_WIDTH_CHOICES, OUTPUT_FORMATS, TARGET_PRESETS, TARGET_RANGE,
 )
@@ -27,7 +27,7 @@ from .choices import (
 from .editing import EditingMixin
 from .extras import HidePanel, SpeedPanel, TracksPanel, VoicePanel
 from .showing import ShowingMixin
-from ..parts import Flow, icon_button, segments
+from ..parts import Flow, Note, icon_button, segments
 from .widgets import Section, WheelGuard, _db_text
 
 # The tools that open a panel, and its heading.
@@ -43,8 +43,6 @@ TOOL_TITLES = {
 class Inspector(ShowingMixin, EditingMixin, QScrollArea):
     # new settings, undo label, whether the edit is complete (False while dragging a slider)
     settingsEdited = Signal(object, str, bool)
-    applyToAllRequested = Signal()
-    savePresetRequested = Signal()
     playheadRequested = Signal(str)  # "start" or "end": use the current playhead time
     cutRequested = Signal(str)  # "split" or "remove": at the current playhead
     removeSilencesRequested = Signal()
@@ -60,21 +58,21 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setMinimumWidth(300)
+        self.setMinimumWidth(350)
         self.settings: Optional[ClipSettings] = None
         self.duration: Optional[float] = None
         self._updating = False
         self._dragging = False
+        self.mixed: set[str] = set()  # fields in which the selected files differ
         self._gif = False  # the format is GIF, which has its own options
         self._fits = False  # the quality is Fit in a file size
         self._has_picture = True  # False for a sound-only file, which can only be saved as MP3
         self._size_text, self._size_is_error = "", False
-        self.user_presets: dict[str, dict] = {}
 
         content = QWidget()
         self.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(16, 12, 12, 16)
+        layout.setContentsMargins(14, 12, 8, 16)
         layout.setSpacing(12)
 
         head = QHBoxLayout()
@@ -85,26 +83,10 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         head.addWidget(self.title, 1)
         head.addWidget(self.close_button)
         layout.addLayout(head)
-        self.empty = QLabel(tr("Select a video to edit its settings."))
+        self.empty = Note(tr("Select a video to edit its settings."))
         self.empty.setObjectName("muted")
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty)
-
-        # Presets
-        self.preset_section = Section(tr("Presets"))
-        self.preset_box = QComboBox()
-        self.preset_box.currentIndexChanged.connect(self._preset_chosen)
-        self.preset_section.grid.addWidget(self.preset_box, 0, 0, 1, 2)
-        buttons = QVBoxLayout()
-        save = QPushButton(tr("Save as preset…"))
-        save.clicked.connect(self.savePresetRequested)
-        apply_all = QPushButton(tr("Apply to all files"))
-        apply_all.setToolTip(
-            tr("Copy these settings to every file in the list (each keeps its own crop and trim)"))
-        apply_all.clicked.connect(self.applyToAllRequested)
-        buttons.addWidget(save)
-        buttons.addWidget(apply_all)
-        self.preset_section.grid.addLayout(buttons, 1, 0, 1, 2)
 
         # Output
         self.output_section = Section(tr("Output"))
@@ -237,7 +219,8 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             button.setToolTip(tr(label))
             button.setProperty("look", key)
             self.look_group.addButton(button, i)
-            looks.addWidget(button, i // 3, i % 3)
+            columns = 2 if is_rtl() else 3
+            looks.addWidget(button, i // columns, i % columns)
         self.look_group.idClicked.connect(
             lambda i: self._edit(
                 lambda s: setattr(s.edit, "look",
@@ -258,14 +241,17 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             lambda: self._edit(
                 lambda s: setattr(s.edit, "stabilize", self.stabilize_box.currentData()),
                 tr("Stabilize")))
-        self.adjust_section.row(tr("Stabilize"), self.stabilize_box, row + 2)
-        stabilize_hint = QLabel(
+        steady = QLabel(tr("Steady shaky video"))
+        steady.setObjectName("muted")
+        self.adjust_section.grid.addWidget(steady, row + 2, 0, 1, 2)
+        self.adjust_section.grid.addWidget(self.stabilize_box, row + 3, 0, 1, 2)
+        stabilize_hint = Note(
             tr(
                 "Steadies shaky footage when exporting, which takes longer. "
                 "The preview doesn't show it."))
         stabilize_hint.setObjectName("muted")
         stabilize_hint.setWordWrap(True)
-        self.adjust_section.grid.addWidget(stabilize_hint, row + 3, 1)
+        self.adjust_section.grid.addWidget(stabilize_hint, row + 4, 0, 1, 2)
 
         # Trim and cut
         self.trim_section = Section(tr("Trim and cut"))
@@ -286,13 +272,13 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             self.trim_section.row(
                 tr("Start") if which == "start" else tr("End"), holder,
                 0 if which == "start" else 1)
-        self.trim_info = QLabel()
+        self.trim_info = Note()
         self.trim_info.setObjectName("muted")
         self.trim_section.grid.addWidget(self.trim_info, 2, 1)
         clear = QPushButton(tr("Clear the trim"))
         clear.clicked.connect(lambda: self._edit(self._clear_trim, tr("Clear trim")))
         self.trim_section.grid.addWidget(clear, 3, 1)
-        self.trim_error = QLabel()
+        self.trim_error = Note()
         self.trim_error.setObjectName("error")
         self.trim_error.setWordWrap(True)
         self.trim_error.hide()
@@ -312,7 +298,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         cut_holder = QWidget()
         cut_holder.setLayout(cut_row)
         self.trim_section.row(tr("Cut"), cut_holder, 5)
-        self.cut_info = QLabel()
+        self.cut_info = Note()
         self.cut_info.setObjectName("muted")
         self.cut_info.setWordWrap(True)
         self.trim_section.grid.addWidget(self.cut_info, 6, 1)
@@ -356,7 +342,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.reverse_box.toggled.connect(
             lambda on: self._edit(lambda s: setattr(s.edit, "reverse", on), tr("Reverse")))
         self.speed_section.grid.addWidget(self.reverse_box, 1, 1)
-        self.reverse_warning = QLabel()
+        self.reverse_warning = Note()
         self.reverse_warning.setObjectName("error")
         self.reverse_warning.setWordWrap(True)
         self.reverse_warning.hide()
@@ -463,7 +449,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.volume_holder = self._slider_row(self.volume_slider, self.volume_label)
         self.audio_section.row(tr("Volume"), self.volume_holder, 2)
 
-        self.normalize_box = QCheckBox(tr("Make the loudness even (−14 LUFS)"))
+        self.normalize_box = QCheckBox(tr("Make quiet and loud parts even"))
         self.normalize_box.setToolTip(
             tr(
                 "Sets the whole sound to the loudness YouTube and Spotify play at, so it isn't "
@@ -506,7 +492,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         music_holder = QWidget()
         music_holder.setLayout(music_line)
         self.audio_section.row(tr("Music"), music_holder, 5)
-        self.music_missing = QLabel(tr("The music file can't be found. Choose it again."))
+        self.music_missing = Note(tr("The music file can't be found. Choose it again."))
         self.music_missing.setObjectName("error")
         self.music_missing.setWordWrap(True)
         self.music_missing.hide()
@@ -541,7 +527,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             lambda on: self._edit(
                 lambda s: setattr(s.edit, "music_duck", on), tr("Music ducking")))
         self.audio_section.grid.addWidget(self.duck_box, 8, 0, 1, 2)
-        music_hint = QLabel(
+        music_hint = Note(
             tr(
                 "The music plays over the whole result, starts again if it is shorter, and fades "
                 "out over the last 2 seconds."))
@@ -560,7 +546,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             self.quality_rows[name] = [self.quality_section.row(label, widget, index), widget]
 
         def note(index: int, error: bool = False) -> QLabel:
-            label = QLabel()
+            label = Note()
             label.setObjectName("error" if error else "muted")
             label.setWordWrap(True)
             label.hide()
@@ -674,7 +660,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.gpu_box.toggled.connect(
             lambda on: self._edit(lambda s: setattr(s.edit, "use_gpu", on), tr("Graphics card")))
         self.quality_section.grid.addWidget(self.gpu_box, 13, 0, 1, 2)
-        self.gpu_label = QLabel()
+        self.gpu_label = Note()
         self.gpu_label.setObjectName("muted")
         self.gpu_label.setWordWrap(True)
         self.quality_section.grid.addWidget(self.gpu_label, 14, 0, 1, 2)
@@ -683,7 +669,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
 
         # Export location (applies to every export, not one file)
         self.export_section = Section(tr("Save to"))
-        self.folder_label = QLabel()
+        self.folder_label = Note()
         self.folder_label.setWordWrap(True)
         self.export_section.grid.addWidget(self.folder_label, 0, 0, 1, 2)
         change = self.change_button = QPushButton(tr("Change…"))
@@ -691,10 +677,10 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.export_section.grid.addWidget(change, 1, 0, 1, 2)
 
         self.sections = [
-            self.preset_section, self.output_section, self.frame_section, self.adjust_section,
-            self.trim_section, self.speed_section, self.fade_section, self.captions_section,
-            self.subtitles_section, self.audio_section, self.quality_section, self.hide_section,
-            self.voice_section, self.tracks_section
+            self.output_section, self.frame_section, self.adjust_section, self.trim_section,
+            self.speed_section, self.fade_section, self.captions_section, self.subtitles_section,
+            self.audio_section, self.quality_section, self.hide_section, self.voice_section,
+            self.tracks_section
         ]
         self.all_sections = self.sections + [self.export_section]
         # One page for each tool: only one is shown. What is about the export itself, and the exact
@@ -714,10 +700,9 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.export_options = self._page(
             (self.output_section, self.quality_section, self.export_section))
         self.times = self._page((self.trim_section, ))
-        self.own_presets = self._page((self.preset_section, ))
         self.tool = ""
         self.show_tool("")
-        apart = (content, self.export_options, self.times, self.own_presets, self.shape_bar)
+        apart = (content, self.export_options, self.times, self.shape_bar)
         for combo in [c for root in apart for c in root.findChildren(QComboBox)]:
             # Long option names shouldn't force the panel wider than the window allows.
             combo.setSizeAdjustPolicy(
@@ -726,7 +711,6 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.wheel_guard = WheelGuard(self)
         for root in apart:
             self.wheel_guard.watch(root)
-        self.set_presets({})
         self.set_settings(None, None)
 
     @staticmethod

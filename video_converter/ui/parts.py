@@ -3,12 +3,14 @@ comes and goes, a button with its picture above its name."""
 
 from __future__ import annotations
 
-from typing import Optional
+import html
+from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QSizePolicy, QStatusBar,
-    QToolButton, QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QPushButton, QSizePolicy,
+    QStatusBar, QToolButton, QWidget,
 )
 
 from . import icons, theme
@@ -145,57 +147,108 @@ def icon_button(icon: str, tip: str, text: str = "", checkable: bool = False) ->
     return button
 
 
+class Note(QLabel):
+    """A label whose words may wrap. In Arabic they are laid out as rich text: Qt's plain text
+    pushes every wrapped line a space's width out of place, which cuts letters off."""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._plain = ""
+        self.setWordWrap(True)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:
+        self._plain = text
+        if text and QApplication.layoutDirection() == Qt.LayoutDirection.RightToLeft:
+            self.setTextFormat(Qt.TextFormat.RichText)
+            words = html.escape(text).replace("\n", "<br>")
+            super().setText(f'<div dir="rtl">{words}</div>')
+        else:
+            self.setTextFormat(Qt.TextFormat.PlainText)
+            super().setText(text)
+
+    def text(self) -> str:
+        return self._plain
+
+
 class Messages(QStatusBar):
     """The window's messages. They come up over the picture and go away by themselves, so no strip
     of the window is kept for them. (A status bar is what the rest of the window talks to.)"""
 
     def __init__(self, over: QWidget, picture: QWidget):
-        """Shown in the window `over`, at the foot of its `picture`, where nothing is covered."""
+        """Shown in the window `over`, at the foot of its `picture`, where little is covered."""
         super().__init__()
         self.hide()
         self.over, self.picture = over, picture
-        self.toast = QLabel(over)
+        self.toast = QFrame(over)
         self.toast.setObjectName("toast")
-        self.toast.setWordWrap(True)
-        self.toast.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.toast.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row = QHBoxLayout(self.toast)
+        row.setContentsMargins(16, 8, 10, 8)
+        row.setSpacing(8)
+        self.words = Note()
+        self.button = QPushButton()
+        self.button.clicked.connect(self._pressed)
+        row.addWidget(self.words, 1)
+        row.addWidget(self.button)
         self.toast.hide()
+        self._do: Optional[Callable[[], None]] = None
         self._away = QTimer(self, singleShot=True, timeout=self.toast.hide)
         self.messageChanged.connect(self._changed)
         over.installEventFilter(self)
+        picture.installEventFilter(self)
 
     def setVisible(self, _visible: bool) -> None:
         super().setVisible(False)
+
+    def offer(self, text: str, button: str, do: Callable[[], None], timeout: int = 12000) -> None:
+        """A message with something to press."""
+        self.showMessage(text, timeout)
+        self._do = do
+        self.button.setText(button)
+        self.button.show()
+        self._place()
+
+    def _pressed(self) -> None:
+        do, self._do = self._do, None
+        self.clearMessage()
+        if do is not None:
+            do()
 
     def _changed(self, text: str) -> None:
         if not text:
             self._away.start(150)
             return
         self._away.start(12000)  # also one that was meant to stay
-        self.toast.setText(text)
-        self.toast.setAccessibleName(text)
+        self._do = None
+        self.button.hide()
+        self.words.setText(text)
         self._place()
         self.toast.show()
         self.toast.raise_()
+        event = QAccessibleAnnouncementEvent(self.over, text)
+        QAccessible.updateAccessibility(event)
 
     def _place(self) -> None:
-        widest = max(min(self.over.width() - 40, 560), 120)
-        metrics = self.toast.fontMetrics()
-        width = min(metrics.horizontalAdvance(self.toast.text()) + 44, widest)
-        self.toast.setFixedWidth(width)
-        height = self.toast.heightForWidth(width)
-        self.toast.setFixedHeight(max(height, metrics.height() + 20))
         if self.picture.isVisible():
-            foot = self.picture.mapTo(self.over, self.picture.rect().bottomLeft())
-            x, y = foot.x() + (self.picture.width() - width) // 2, foot.y()
+            corner = self.picture.mapTo(self.over, QPoint(0, 0))
+            room = QRect(corner, self.picture.size())
         else:
-            x, y = (self.over.width() - width) // 2, self.over.height()
-        x = min(max(x, 8), max(self.over.width() - width - 8, 8))
-        self.toast.move(x, y - self.toast.height() - 14)
+            room = self.over.rect()
+        extra = 30 + (self.button.sizeHint().width() + 8 if self._do is not None else 0)
+        widest = max(min(room.width() - 24, 560), 160)
+        metrics = self.words.fontMetrics()
+        width = min(metrics.horizontalAdvance(self.words.text()) + extra + 14, widest)
+        high = self.words.heightForWidth(width - extra)
+        button = self.button.sizeHint().height() if self._do is not None else 0
+        self.toast.setFixedSize(width, max(high, metrics.height(), button) + 20)
+        self.toast.move(
+            room.x() + (room.width() - width) // 2,
+            room.bottom() - self.toast.height() - 12)
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self.over and event.type() == QEvent.Type.Resize and self.toast.isVisible():
-            self._place()
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show,
+                            QEvent.Type.Hide) and not self.toast.isHidden():
+            QTimer.singleShot(0, self, self._place)
         return False
 
 
@@ -210,7 +263,7 @@ def lead(label: QLabel) -> QLabel:
 
 
 def faint(text: str = "", wrap: bool = True) -> QLabel:
-    label = QLabel(text)
+    label = Note(text)
     label.setObjectName("muted")
     label.setWordWrap(wrap)
     return label

@@ -25,6 +25,8 @@ class SelectionMixin:
             self.stop_recording()
         self.current = item
         if changed:
+            self.timeline.set_mark(None)
+            self.statusBar().clearMessage()
             self._mark_dirty()  # the selected file is part of what a project keeps
         has_file = item is not None
         for widget in (self.back_button, self.play_button, self.forward_button, self.in_button,
@@ -154,10 +156,12 @@ class SelectionMixin:
             self.view.set_crop(None, edit.zoom)
         self.view.set_hides(edit.hides if video_out else [], self.player.position)
         self._show_overlays(item)
+        self._show_caption()
         if self.compare_button.isChecked():
             self._after_timer.start()
 
     def _clear_overlays(self) -> None:
+        self.view.set_caption(None)
         self.view.set_overlays([], Logo(), None, None)
         self.view.set_hides([], 0.0)
 
@@ -197,7 +201,8 @@ class SelectionMixin:
         # frame.
         self.view.set_overlays(
             edit.texts, edit.logo, (geometry.out_width, geometry.out_height),
-            self._overlay_time(item), canvas=not edit.crops and bool(edit.texts or edit.logo.file))
+            self._overlay_time(item), canvas=not edit.crops
+            and bool(edit.texts or edit.logo.file or edit.subtitles.file))
         if self.view.selected is None or self.view.selected[0] == "text":
             chosen = self.inspector.captions.selected
             self.view.set_selected_overlay(

@@ -6,8 +6,8 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QFont, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
-    QButtonGroup, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy,
-    QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ... import APP_NAME
@@ -20,11 +20,12 @@ from ..queue_panel import QueuePanel
 from ..timeline import Timeline
 from .items import MediaList
 
-PANEL_WIDTH = 340  # the open tool; it may be made wider
+PANEL_WIDTH = 382  # the open tool; it may be made wider
 STRIP_WIDTH = 188  # the files
 RAIL_WIDTH = 88
 # Below this width the open tool takes the place of the files.
 NARROW = 1180
+ROOMY = 1340  # from this width on there is room for more words
 LOW = 700  # below this height the tools sit closer together
 
 # The tools at the edge: key, picture, name, what is there.
@@ -171,6 +172,7 @@ class LayoutMixin:
         self.search_button = QPushButton(tr("Find anything") + "    Ctrl+K")
         self.search_button.setProperty("iconName", "search")
         self.search_button.setMinimumWidth(40)
+        self.search_button.setAccessibleName(tr("Find anything"))
         self.search_button.setObjectName("search")
         self.search_button.clicked.connect(self.open_search)
         row.addWidget(self.search_button)
@@ -248,6 +250,13 @@ class LayoutMixin:
         column = QVBoxLayout(center)
         column.setContentsMargins(8, 4, 8, 8)
         column.setSpacing(8)
+        # One row above the picture, only when there is something to say: how many files a change
+        # goes to, one clip or the whole video, and the way back to Export.
+        above = QWidget()
+        row = QHBoxLayout(above)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        row.addStretch(1)
         self.scope_label = QLabel()  # "Changing 3 files"
         self.scope_label.setObjectName("notice")
         self.scope_button = QPushButton(tr("Only this one"))
@@ -256,13 +265,10 @@ class LayoutMixin:
         self.scope_bar = QWidget()
         scope = QHBoxLayout(self.scope_bar)
         scope.setContentsMargins(0, 0, 0, 0)
-        scope.addStretch(1)
         scope.addWidget(self.scope_label)
         scope.addWidget(self.scope_button)
-        scope.addStretch(1)
         self.scope_bar.hide()
-        column.addWidget(self.scope_bar)
-        # In one video: one clip at a time, or the whole of it.
+        row.addWidget(self.scope_bar)
         self.clip_button = QPushButton(tr("This clip"))
         self.whole_button = QPushButton(tr("Whole video"))
         self.whole_group = QButtonGroup(self)
@@ -275,12 +281,17 @@ class LayoutMixin:
         self.whole_bar = QWidget()
         whole = QHBoxLayout(self.whole_bar)
         whole.setContentsMargins(0, 0, 0, 0)
-        whole.addStretch(1)
         whole.addWidget(segments(self.clip_button, self.whole_button))
         whole.addWidget(self.whole_note)
-        whole.addStretch(1)
         self.whole_bar.hide()
-        column.addWidget(self.whole_bar)
+        row.addWidget(self.whole_bar)
+        self.continue_button = QPushButton(tr("Continue to export"))
+        self.continue_button.setObjectName("primary")
+        self.continue_button.clicked.connect(self.continue_export)
+        self.continue_button.hide()
+        row.addWidget(self.continue_button)
+        row.addStretch(1)
+        column.addWidget(above)
         column.addWidget(self.view, 1)
         self.shape_bar = self.inspector.shape_bar
         column.addWidget(self.shape_bar, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -289,7 +300,7 @@ class LayoutMixin:
     def _build_panel(self) -> QWidget:
         self.panel = QFrame()
         self.panel.setObjectName("panel")
-        self.panel.setMinimumWidth(300)
+        self.panel.setMinimumWidth(350)
         column = QVBoxLayout(self.panel)
         column.setContentsMargins(0, 0, 0, 0)
         column.addWidget(self.inspector)
@@ -324,13 +335,18 @@ class LayoutMixin:
         self.inspector.show_tool("" if tool == "shape" else tool)
         self.panel.setVisible(tool not in ("", "shape"))
         self.view.show_hide_frames(tool == "picture")
+        self.view.crop_tool = tool == "shape"
+        self.statusBar().clearMessage()
         self._fit_width()
 
     def _fit_width(self) -> None:
         """In a narrow window the open panel takes the place of the files, and buttons whose
         picture says enough lose their words. In a low one the tools sit closer together."""
         narrow = self.width() < NARROW
-        self.strip.setVisible(not (narrow and self.panel.isVisibleTo(self)))
+        hide = narrow and self.panel.isVisibleTo(self)
+        if hide and self.strip.isAncestorOf(QApplication.focusWidget() or self):
+            self.view.setFocus()  # or the next button would get it, with a ring nobody asked for
+        self.strip.setVisible(not hide)
         self.search_button.setText("" if narrow else tr("Find anything") + "    Ctrl+K")
         self.search_button.setMinimumWidth(40 if narrow else 300)
         for button, text in ((self.in_button, tr("Start here")), (self.out_button,
@@ -342,6 +358,7 @@ class LayoutMixin:
             style.ToolButtonIconOnly if narrow else style.ToolButtonTextBesideIcon)
         for button in (self.mark_speed_button, self.mark_hide_button):
             button.setText("" if narrow else button.accessibleName())
+        self.inspector.name_shapes(self.width() >= ROOMY)
         compact = self.height() < LOW
         for button in self.tool_buttons.values():
             if bool(button.property("compact")) != compact:
@@ -416,6 +433,9 @@ class LayoutMixin:
         self.mark_label = QLabel()
         self.mark_label.setObjectName("heading")
         left.addWidget(self.mark_label)
+        self.mark_play_button = icon_button("play", tr("Play the marked part"))
+        self.mark_play_button.clicked.connect(self.play_marked)
+        left.addWidget(self.mark_play_button)
         self.mark_cut_button = word(
             "scissors", tr("Cut out"), tr("Cut out the marked part (X)"), self.cut_out, "danger")
         self.mark_keep_button = word(
@@ -600,6 +620,7 @@ class LayoutMixin:
         self.timeline.menuRequested.connect(self._timeline_menu)
         self.timeline.markChanged.connect(self._mark_changed)
         self.timeline.restoreRequested.connect(lambda t: self.cut_at("restore", t))
+        self.view.playRequested.connect(self.player.toggle)
         self.view.cropMoved.connect(self._crop_moved)
         self.view.zoomChanged.connect(self._zoom_changed)
         self.view.cropEditFinished.connect(self._edit_finished)
@@ -645,7 +666,8 @@ class LayoutMixin:
             tone = {
                 "danger": "danger",
                 "play": "window",
-                "status": "tint_text"
+                "status": "tint_text",
+                "statusBad": "danger"
             }.get(button.objectName())
             if button.objectName() == "tool":
                 button.setIcon(icons.two_tone(name, "muted", "tint_text"))

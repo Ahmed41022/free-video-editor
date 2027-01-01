@@ -65,6 +65,25 @@ class SettingsCommand(QUndoCommand):
             self.window.reveal(self.item)
 
 
+class ModeCommand(QUndoCommand):
+    """The files become one video, or separate again, with the settings that change for it."""
+
+    def __init__(self, window: "MainWindow", on: bool, changes: list, label: str):
+        super().__init__(label)
+        self.window, self.on = window, on
+        self.changes = [(item, old.copy(), new.copy()) for item, old, new in changes]
+
+    def redo(self) -> None:
+        for item, _, after in self.changes:
+            self.window.apply_settings(item, after)
+        self.window.use_mode(self.on)
+
+    def undo(self) -> None:
+        for item, before, _ in self.changes:
+            self.window.apply_settings(item, before)
+        self.window.use_mode(not self.on)
+
+
 class CaptionsFileCommand(QUndoCommand):
     """One undoable rewrite of a subtitle file: undo puts back the bytes it had. The file as it was
     is kept once, next to it as `name.srt.bak`, before the first time it is overwritten (the

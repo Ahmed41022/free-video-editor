@@ -645,6 +645,7 @@ class MainWindowTests(unittest.TestCase):
 
             def __init__(self, original, parent):
                 self.cues = cues
+                self.cueChosen = self.playRequested = mock.Mock()
 
             def exec(self):
                 return QDialog.DialogCode.Accepted if accept else QDialog.DialogCode.Rejected
@@ -783,6 +784,7 @@ class MainWindowTests(unittest.TestCase):
             def __init__(self, cues, parent):
                 opened.append(cues)
                 self.cues = cues
+                self.cueChosen = self.playRequested = mock.Mock()
 
             def exec(self):
                 return QDialog.DialogCode.Rejected
@@ -868,6 +870,7 @@ class MainWindowTests(unittest.TestCase):
             def __init__(self, cues, parent):
                 opened.append([Cue(c.start, c.end, c.text) for c in cues])
                 self.cues = change([Cue(c.start, c.end, c.text) for c in cues])
+                self.cueChosen = self.playRequested = mock.Mock()
 
             def exec(self):
                 return QDialog.DialogCode.Accepted

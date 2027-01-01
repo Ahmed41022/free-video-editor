@@ -24,6 +24,7 @@ LANE_H = 7  # a thin track that shows when something is there: texts, hidden are
 HANDLE_W = 9  # the trim handles
 SCROLL_H = 12
 DRAG_START = 5  # pixels the mouse moves before a press becomes a drag that marks a part
+GRABS = ("in", "out", "cut", "mark_start", "mark_end")  # what has a place to take hold of
 WIDE_GAP = 84  # pixels: a cut this wide says how long it is and can be put back with a click
 NARROW_GAP = 10  # a narrower one is drawn as a notch
 MAX_ZOOM_SPAN = 2.0  # seconds: the closest look
@@ -137,6 +138,7 @@ class Timeline(QWidget):
         self.end: Optional[float] = None
         self.keep: list[Range] = []
         self.speeds: list[tuple[float, float, float]] = []
+        self.read_only = False
         self.mark: Optional[Range] = None  # the part marked by dragging over it
         self.thumbnails: list[QPixmap] = []
         self._thumb_cache: dict[tuple[int, int, int], QPixmap] = {}  # (picture, size) -> scaled
@@ -256,6 +258,13 @@ class Timeline(QWidget):
     def wave_message(self) -> str:
         """What the empty sound lane says."""
         return tr("Loading…") if self.waveform_loading else tr("No sound")
+
+    def set_read_only(self, on: bool) -> None:
+        """Only for looking and moving the playhead: nothing can be cut, trimmed or marked."""
+        self.read_only = on
+        if on:
+            self.set_mark(None)
+        self._repaint()
 
     def set_mark(self, mark: Optional[Range]) -> None:
         if mark != self.mark:
@@ -384,11 +393,36 @@ class Timeline(QWidget):
         return next(
             ((a, b) for a, b in removed_parts(self.keep, self.duration) if a <= t <= b), None)
 
+    def _put_back_area(self, gap: Range) -> QRectF:
+        """Where a wide cut says "Put back"."""
+        x1, x2 = self._x(gap[0]), self._x(gap[1])
+        if x2 - x1 < WIDE_GAP or self.read_only:
+            return QRectF()
+        # in the part of it that is seen
+        left, right = max(x1, 0.0), min(x2, float(self.width()))
+        metrics = self.fontMetrics()
+        width = metrics.horizontalAdvance(tr("Put back")) + 20
+        middle = RULER_H + sum(self._heights()) / 2
+        return QRectF((left + right - width) / 2, middle + 1, width, metrics.height() + 6)
+
+    def put_back_at(self, point) -> Optional[Range]:
+        """The cut whose "Put back" is at `point`."""
+        if self.duration <= 0:
+            return None
+        gap = self.gap_at(self._t(point.x()))
+        return gap if gap is not None and self._put_back_area(gap).contains(point) else None
+
     def hit_test(self, x: float) -> str:
         """What a press at `x` grabs: trim handles win over cut edges, which win over the
         playhead."""
         if self.duration <= 0:
             return "none"
+        if self.read_only:
+            return "playhead"
+        if self.mark is not None:
+            for t, name in zip(self.mark, ("mark_start", "mark_end")):
+                if abs(x - self._x(t)) <= HANDLE_GRAB:
+                    return name
         in_x, out_x = self._x(self._in_time()), self._x(self._out_time())
         d_in, d_out = abs(x - in_x), abs(x - out_x)
         if min(d_in, d_out) <= HANDLE_GRAB:
@@ -403,12 +437,17 @@ class Timeline(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self.duration <= 0:
             return
         x = event.position().x()
+        self._anchor = self._t(x)
         self._drag = self.hit_test(x)
         if event.position().y() < RULER_H:
             self._drag = "playhead"  # the ruler is for moving through the video
-        elif self._drag == "playhead":
+        elif self._drag in ("mark_start", "mark_end"):  # from the other end of it
+            self._anchor = self.mark[1 if self._drag == "mark_start" else 0]
+            self._drag = "mark"
+            return
+        elif self._drag == "playhead" and not self.read_only:
             self._drag = "press"  # a click goes there; a drag marks a part
-        self._press_x, self._anchor = x, self._t(x)
+        self._press_x = x
         self._edge = self.edge_at(x) if self._drag == "cut" else None
         if self._drag == "press":
             self._move_playhead(self._anchor)
@@ -424,14 +463,14 @@ class Timeline(QWidget):
             self._drag_to(x)
         elif not self._drag:
             on_track = event.position().y() >= RULER_H
-            grab = on_track and self.hit_test(x) in ("in", "out", "cut")
-            gap = self.gap_at(self._t(x)) if on_track and self.duration > 0 and not grab else None
+            grab = on_track and self.hit_test(x) in GRABS
+            gap = None if grab else self.put_back_at(event.position())
             self.setCursor(
                 Qt.CursorShape.SizeHorCursor if grab else Qt.CursorShape.
                 PointingHandCursor if gap else Qt.CursorShape.ArrowCursor)
             self.setToolTip(
                 tr(
-                    "{seconds} cut out. Click to put it back.", seconds=format_time(
+                    "Put back the {seconds} that were cut out here", seconds=format_time(
                         gap[1] - gap[0])) if gap else "")
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -448,11 +487,11 @@ class Timeline(QWidget):
         elif drag == "press":
             self.set_mark(None)
             gap = self.gap_at(self._anchor)
-            if gap is not None:
-                if self._x(gap[1]) - self._x(gap[0]) >= WIDE_GAP:
-                    self.restoreRequested.emit(self._anchor)
-                else:  # too small to be sure that it was meant: ask
-                    self.menuRequested.emit(self._anchor, event.globalPosition().toPoint())
+            if self.put_back_at(event.position()) is not None:
+                self.restoreRequested.emit(self._anchor)
+            elif gap is not None and self._x(gap[1]) - self._x(gap[0]) < WIDE_GAP:
+                # too small for the words: a menu
+                self.menuRequested.emit(self._anchor, event.globalPosition().toPoint())
         self._repaint()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
@@ -470,6 +509,15 @@ class Timeline(QWidget):
             self.zoom_by(0.5)
         else:
             super().keyPressEvent(event)
+
+    def _scroll_at_edge(self, x: float, t: float) -> float:
+        """A drag past the side of what is seen goes on there."""
+        if 0 < self.span < self.duration and not MARGIN <= x <= self.width() - MARGIN:
+            move = self.span * 0.04 * (1 if x > MARGIN else -1)
+            self.origin = min(max(self.origin + move, 0.0), self.duration - self.span)
+            self._sync_scroll()
+            return self._t(x)
+        return t
 
     def _drag_to(self, x: float) -> None:
         t = self._t(x)
@@ -495,6 +543,7 @@ class Timeline(QWidget):
             self.seekRequested.emit(
                 a if side == "start" else b if side == "split" else max(b - 0.04, 0.0))
         elif self._drag == "mark":
+            t = self._scroll_at_edge(x, t)
             a, b = sorted((self._anchor, t))
             self._move_playhead(t)
             self.seekRequested.emit(t)
@@ -559,6 +608,10 @@ class Timeline(QWidget):
             p.setBrush(tint)
             p.setPen(QPen(QColor(c["accent"]), 2))
             p.drawRoundedRect(QRectF(x1, top, max(x2 - x1, 2.0), bottom - top), 4, 4)
+            p.setBrush(QColor(c["accent"]))
+            p.setPen(Qt.PenStyle.NoPen)
+            for x in (x1, x2):  # its ends can be moved
+                p.drawRoundedRect(QRectF(x - 3, (top + bottom) / 2 - 11, 6, 22), 3, 3)
 
     def _pieces(self, gaps: list[Range]) -> list[Range]:
         """What is left between the cuts, divided at the splits."""
@@ -664,18 +717,21 @@ class Timeline(QWidget):
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(area, 8, 8)
+        button = self._put_back_area((a, b))
         if x2 - x1 >= WIDE_GAP:
             line = p.fontMetrics().height()
+            left, right = max(x1, 0.0), min(x2, float(self.width()))
             p.setPen(QColor(c["muted"]))
             p.drawText(
-                QRectF(area.left(),
-                       area.center().y() - line, area.width(), line), Qt.AlignmentFlag.AlignCenter,
-                tr("{seconds} cut", seconds=format_time(b - a)))
+                QRectF(left,
+                       area.center().y() - line - 2, right - left, line),
+                Qt.AlignmentFlag.AlignCenter, tr("{seconds} cut", seconds=format_time(b - a)))
+        if not button.isEmpty():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c["raised"]))
+            p.drawRoundedRect(button, 6, 6)
             p.setPen(QColor(c["tint_text"]))
-            p.drawText(
-                QRectF(area.left(),
-                       area.center().y(), area.width(), line), Qt.AlignmentFlag.AlignCenter,
-                tr("Put back"))
+            p.drawText(button, Qt.AlignmentFlag.AlignCenter, tr("Put back"))
 
     def _paint_lanes(self, p: QPainter, c: dict[str, str], y: float) -> None:
         """Thin lines that show when something is there: a text, a hidden area, a recording."""
@@ -684,7 +740,7 @@ class Timeline(QWidget):
             for i, spans in enumerate(self.text_spans)
         ]
         groups = [
-            lanes, [([span], c["danger"]) for span in self.hide_spans],
+            lanes, [([span], c["hidden"]) for span in self.hide_spans],
             [([span], c["success"]) for span in self.voice_spans]
         ]
         p.setPen(Qt.PenStyle.NoPen)
@@ -712,6 +768,8 @@ class Timeline(QWidget):
             p.fillRect(QRectF(left, top, in_x - left, bottom - top), shade)
         if out_x < right:
             p.fillRect(QRectF(out_x, top, right - out_x, bottom - top), shade)
+        if self.read_only:
+            return
         p.setPen(Qt.PenStyle.NoPen)
         for x, side in ((in_x, -1), (out_x, 1)):
             p.setBrush(QColor(c["warning"]))

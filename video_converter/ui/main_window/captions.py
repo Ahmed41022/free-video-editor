@@ -8,9 +8,12 @@ from PySide6.QtWidgets import QMessageBox
 
 from ... import APP_NAME
 from ...autocaptions import captions_file_for, save_captions, save_captions_anywhere
-from ...captions import encode_srt, parse_cues, read_text_with_encoding, subtitle_kind
+from ...captions import (
+    TextItem, encode_srt, parse_cues, read_text_with_encoding, srt_cue_text, subtitle_kind,
+)
 from ...core import ConversionError
 from ...i18n import isolate, ntr, tr
+from ...project import OUTPUT_VIDEO
 from ..auto_captions_dialog import AutoCaptionsDialog
 from ..captions_editor import CaptionsEditor
 from .commands import CaptionsFileCommand, SettingsCommand
@@ -19,6 +22,9 @@ from .items import MediaItem
 
 class CaptionsMixin:
     """Making and editing the captions of a file."""
+
+    _cue_stamp = None
+    _cue_list: list = []
 
     def make_captions(self) -> None:
         """Ask how to listen, make captions from the video's speech, save them as an .srt next to
@@ -78,10 +84,13 @@ class CaptionsMixin:
             self.statusBar().showMessage(tr("The subtitle file can't be read."), 4000)
             return
         dialog = CaptionsEditor(cues, self)
+        dialog.cueChosen.connect(lambda cue: self.player.seek(cue.start + 0.01))
+        dialog.playRequested.connect(lambda cue: self.player.play_range(cue.start, cue.end))
         # times past the end are refused
         dialog.duration = item.info.duration if item.info and item.info.duration else None
         accepted = dialog.exec() == CaptionsEditor.DialogCode.Accepted
         edited = dialog.cues
+        self.player.pause()
         dialog.deleteLater()
         if not accepted or item not in self.items:
             return
@@ -113,6 +122,38 @@ class CaptionsMixin:
                     "{name}.", kind=isolate(path.suffix.lower()), name=isolate(new_path.name)),
                 10000)
         self.merge_open = False
+
+    def _cues(self, item: MediaItem) -> list:
+        """The captions of `item`'s subtitle file, read again only when the file changes."""
+        path = item.settings.edit.subtitles.file
+        if not path:
+            return []
+        try:
+            stamp = (path, Path(path).stat().st_mtime_ns)
+            if self._cue_stamp != stamp:
+                text, _ = read_text_with_encoding(Path(path))
+                kind = subtitle_kind(Path(path), text)
+                self._cue_list = parse_cues(text, kind) if kind in ("srt", "vtt") else []
+                self._cue_stamp = stamp
+        except (OSError, ValueError):
+            return []
+        return self._cue_list
+
+    def _show_caption(self) -> None:
+        """Put the caption of this moment on the picture."""
+        item, caption = self.current, None
+        if item is not None and not self.whole and item.settings.output == OUTPUT_VIDEO:
+            t, style = self.player.position, item.settings.edit.subtitles
+            cue = next((c for c in self._cues(item) if c.start <= t < c.end), None)
+            if cue is not None:
+                caption = TextItem(
+                    text=srt_cue_text(cue.text), font=style.font, size=style.size,
+                    color=style.color, outline_color=style.outline_color, outline=style.outline,
+                    bold=style.bold, y={
+                        "top": 0.07,
+                        "middle": 0.5
+                    }.get(style.position, 0.92))
+        self.view.set_caption(caption)
 
     def captions_file_changed(self, item: MediaItem) -> None:
         """The text of the item's subtitle file was rewritten (or restored): refresh what shows

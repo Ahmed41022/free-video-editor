@@ -100,6 +100,7 @@ class Player(QObject):
         self.media.errorOccurred.connect(lambda _e, message: self.errorOccurred.emit(message))
         self.media.mediaStatusChanged.connect(self._on_status)
         self.segments: list[Segment] = []  # what the export keeps; [] = everything
+        self._stop_at: Optional[float] = None  # only a marked part is played
         self.rate = 1.0  # of the whole video; a part can have its own on top of it
         self.source: Optional[Path] = None
         # Frames of a preview copy are already upright (ffmpeg turned them when making it),
@@ -234,7 +235,15 @@ class Player(QObject):
                 return max(t, a)
         return None if self.segments else t
 
+    def play_range(self, a: float, b: float) -> None:
+        """Play from `a` and stop at `b`."""
+        if self.source is not None:
+            self.seek(a)
+            self.media.play()
+            self._stop_at = b
+
     def toggle(self) -> None:
+        self._stop_at = None
         if self.playing:
             self.media.pause()
             return
@@ -273,7 +282,10 @@ class Player(QObject):
         if self._resume is not None:
             return
         seconds = ms / 1000
-        if self.playing and self.segments:
+        if self._stop_at is not None and self.playing and seconds >= self._stop_at:
+            self._stop_at = None
+            self.media.pause()
+        elif self.playing and self.segments:
             resume = self.next_play_position(seconds)
             if resume is None:
                 self.media.pause()
@@ -362,6 +374,7 @@ class VideoView(QWidget):
     overlayEditFinished = Signal()
     hideMoved = Signal(
         int, object)  # a hidden area's index and its new place (shares of the source)
+    playRequested = Signal()  # a click that is meant for nothing else
     framePainted = Signal()  # the picture was drawn: the player may hand over the next frame
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -369,6 +382,7 @@ class VideoView(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(320, 200)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # the picture is never mirrored
         self.raw: Optional[QImage] = None
         self.raw_is_oriented = False
@@ -386,7 +400,9 @@ class VideoView(QWidget):
         # Text and logo drawn over the output frame, which they can be dragged around.
         self.texts: list[TextItem] = []
         self.logo = Logo()
+        self.caption: Optional[TextItem] = None
         self.hides: list[HideArea] = []  # parts of the picture to hide
+        self.crop_tool = False  # the crop can be moved: only while its tool is open
         self.hide_frames = False  # they can be taken hold of
         self.source_time = 0.0  # the playhead on the source, which decides which of them show
         self._hide_drag: Optional[tuple[int, str, QPointF, QRectF]] = None
@@ -406,7 +422,7 @@ class VideoView(QWidget):
         self.raw = self._image = self.after_image = None
         self.crop = None
         self.texts, self.out_size, self.selected, self.canvas = [], None, None, False
-        self.hides = []
+        self.hides, self.caption = [], None
         if placeholder is not None:
             self.placeholder = placeholder
         self.update()
@@ -489,6 +505,12 @@ class VideoView(QWidget):
         if self.selected and self.selected[0] == "hide" and self.selected[1] >= len(hides):
             self.selected = None
         self.update()
+
+    def set_caption(self, item: Optional[TextItem]) -> None:
+        """The caption to show now, looking about as the export will have it."""
+        if item != self.caption:
+            self.caption = item
+            self.update()
 
     def set_source_time(self, time: float) -> None:
         if time != self.source_time:
@@ -715,6 +737,8 @@ class VideoView(QWidget):
             elif content:
                 self._draw_text(
                     p, self.texts[index], rect, out, 1.0 if self._text_shown(index) else 0.4)
+        if content and self.caption is not None and self.out_size and not out.isEmpty():
+            self._draw_text(p, self.caption, self._text_rect(self.caption, out), out, 1.0)
         p.restore()
         for kind, index, rect in rects:
             if self.selected == (kind, index):
@@ -763,13 +787,13 @@ class VideoView(QWidget):
 
     def _handle_at(self, point: QPointF) -> Optional[str]:
         rect = self.crop_rect()
-        if rect is None or self.show_after or not self.cropping:
+        if rect is None or self.show_after or not self.cropping or not self.crop_tool:
             return None
         for name, corner in (("tl", rect.topLeft()), ("tr", rect.topRight()),
                              ("bl", rect.bottomLeft()), ("br", rect.bottomRight())):
             if (point - corner).manhattanLength() <= 14:
                 return name
-        return "move" if rect.contains(point) else "outside"
+        return "move" if rect.contains(point) else None
 
     # ----- mouse --------------------------------------------------------------
 
@@ -796,12 +820,9 @@ class VideoView(QWidget):
             return
         handle = self._handle_at(event.position())
         if handle is None:
+            self.playRequested.emit()
             return
         rect = self.crop_rect()
-        if handle == "outside":
-            # Jump the box to where the user clicked, then keep dragging it.
-            self._move_center_to(event.position())
-            handle, rect = "move", self.crop_rect()
         self._drag = (handle, event.position(), rect.center().x(), rect.center().y(), self.zoom)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -863,7 +884,7 @@ class VideoView(QWidget):
             self.cropEditFinished.emit()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        if self.crop and not self.show_after:
+        if self.crop and not self.show_after and self.crop_tool:
             step = 0.1 if event.angleDelta().y() > 0 else -0.1
             target = round(min(max(self.zoom + step, ZOOM_MIN), ZOOM_MAX), 3)
             if target != self.zoom:
@@ -871,6 +892,52 @@ class VideoView(QWidget):
             # The zoom is finished only after the wheel has rested: a run of turns is a single undo
             # step.
             self._wheel_done.start()
+
+    def keyPressEvent(self, event) -> None:
+        """Arrow keys move the chosen hidden area or the crop, with Shift they change its size."""
+        step = {
+            Qt.Key.Key_Left: (-1, 0),
+            Qt.Key.Key_Right: (1, 0),
+            Qt.Key.Key_Up: (0, -1),
+            Qt.Key.Key_Down: (0, 1)
+        }.get(event.key())
+        grow = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if step is not None and self.move_by_key(*step, grow):
+            self._wheel_done.start()
+            return
+        super().keyPressEvent(event)
+
+    def takes_arrows(self) -> bool:
+        """Whether the arrow keys have something to move here."""
+        hide = self.selected and self.selected[0] == "hide" and self.hide_frames
+        return bool(hide or self.crop_tool and self.cropping and not self.show_after)
+
+    def move_by_key(self, dx: int, dy: int, grow: bool) -> bool:
+        if not self.takes_arrows():
+            return False
+        if self.selected and self.selected[0] == "hide":
+            index = self.selected[1]
+            area = self.hides[index]
+            share = turn_share(
+                QRectF(area.x, area.y, area.width, area.height), self.user_rotate, self.mirror)
+            if grow:
+                share.setWidth(min(max(share.width() + dx * 0.01, 0.02), 1 - share.x()))
+                share.setHeight(min(max(share.height() + dy * 0.01, 0.02), 1 - share.y()))
+            else:
+                share.moveLeft(min(max(share.x() + dx * 0.01, 0.0), 1 - share.width()))
+                share.moveTop(min(max(share.y() + dy * 0.01, 0.0), 1 - share.height()))
+            self.hideMoved.emit(index, turn_share_back(share, self.user_rotate, self.mirror))
+            return True
+        if grow:
+            zoom = round(min(max(self.zoom + (dy or -dx) * 0.05, ZOOM_MIN), ZOOM_MAX), 3)
+            self.zoomChanged.emit(zoom)
+        else:
+            frame = self.frame_rect()
+            self._move_center_to(
+                self.crop_rect().center() +
+                QPointF(dx * frame.width() * 0.01,
+                        dy * frame.height() * 0.01))
+        return True
 
     def _move_center_to(self, center: QPointF) -> None:
         fw, fh, cw, ch, _, _ = self.crop
@@ -939,6 +1006,7 @@ class VideoView(QWidget):
             border.setWidthF(2)
             p.setPen(border)
             p.drawRect(rect)
+        if rect is not None and self.crop_tool:
             p.setBrush(QColor("white"))
             for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                 p.drawEllipse(corner, 5, 5)

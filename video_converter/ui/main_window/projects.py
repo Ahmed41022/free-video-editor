@@ -267,7 +267,8 @@ class ProjectsMixin:
                 self.media_list.setCurrentRow(row)
             self._update_title()
             self._update_list_actions()
-            self.set_one_video(data.one_video and len(self.items) > 1)
+            self.use_mode(data.one_video and len(self.items) > 1)
+            self.share_whole(self.items[1:])
         finally:
             self._suspend_dirty = False
         self._keep_work = not project
@@ -291,7 +292,9 @@ class ProjectsMixin:
         self.undo_stack.clear()
         self.project = None
         self._keep_work = False
-        self.set_one_video(False)
+        self._export_this = False
+        self._stop_continuing()
+        self.use_mode(False)
         self._autosave_timer.stop()
         self._dirty = False
 

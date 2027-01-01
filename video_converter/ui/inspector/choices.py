@@ -14,9 +14,9 @@ ADJUST_LABELS = {
     "brightness": N_("Brightness"),
     "contrast": N_("Contrast"),
     "saturation": N_("Saturation"),
-    "gamma": N_("Gamma"),
+    "gamma": N_("Midtones"),
     "sharpen": N_("Sharpen"),
-    "denoise": N_("Denoise")
+    "denoise": N_("Remove grain")
 }
 STABILIZE_LABELS = {"off": N_("Off"), "light": N_("Light"), "strong": N_("Strong")}
 NOISE_LABELS = {"off": N_("Off"), "light": N_("Light"), "strong": N_("Strong")}
@@ -26,6 +26,12 @@ LOOK_CHIPS = {"bw": N_("B&W"), "contrast": N_("Contrast")}  # short names that f
 SHAPES = [
     (N_("Original"), None), ("9:16", (9, 16)), ("1:1", (1, 1)), ("4:5", (4, 5)), ("16:9", (16, 9))
 ]
+SHAPE_NAMES = {
+    (9, 16): N_("Vertical"),
+    (1, 1): N_("Square"),
+    (4, 5): N_("Portrait"),
+    (16, 9): N_("Wide")
+}
 SHAPE_HINTS = {
     None: N_("Keep the video's own shape"),
     (9, 16): N_("Phone: Stories, Reels, TikTok, Shorts"),

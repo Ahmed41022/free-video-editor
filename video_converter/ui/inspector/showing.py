@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ...i18n import tr
+from ...i18n import isolate, tr
 from ...output import DEFAULT_TARGET_MB
-from ...project import OUTPUT_VIDEO, PRESETS, ClipSettings
-from ...video import LOOKS
-from .choices import FIT_DATA, SHAPES, SHAPE_HINTS
+from ...project import OUTPUT_VIDEO, ClipSettings
+from ...video import ADJUSTMENTS, LOOKS
+from .choices import FIT_DATA, SHAPES, SHAPE_HINTS, SHAPE_NAMES
+
+
+def adjust_text(name: str, value: float) -> str:
+    """How far an adjustment is from normal, from −100 to 100."""
+    low, high, neutral = ADJUSTMENTS[name]
+    room = (high - neutral) if value >= neutral else (neutral - low)
+    shown = round((value - neutral) / room * 100) if room else 0
+    return f"{shown:+d}".replace("-", "−") if shown else "0"
 
 
 class ShowingMixin:
@@ -72,18 +80,21 @@ class ShowingMixin:
         self.reverse_warning.setText(text)
         self.reverse_warning.setVisible(bool(text))
 
-    def set_presets(self, user_presets: dict[str, dict]) -> None:
-        self.user_presets = user_presets
-        self._updating = True
-        try:
-            self.preset_box.clear()
-            self.preset_box.addItem(tr("Choose a preset…"), None)
-            for name in PRESETS:
-                self.preset_box.addItem(tr(name), ("builtin", name))
-            for name in user_presets:
-                self.preset_box.addItem(f"★ {name}", ("user", name))
-        finally:
-            self._updating = False
+    def name_shapes(self, on: bool) -> None:
+        """Write what each shape is beside its numbers, where there is room for it."""
+        for i, (text, aspect) in enumerate(SHAPES):
+            name = tr(SHAPE_NAMES[aspect]) if on and aspect in SHAPE_NAMES else ""
+            self.shape_group.button(i).setText(f"{name} {isolate(text)}" if name else tr(text))
+
+    def show_mixed(self, fields: set[str]) -> None:
+        """Say "Mixed" in place of the number where the selected files differ."""
+        self.mixed = fields
+        labels = {name: label for name, (_, label) in self.adjust_sliders.items()}
+        labels["volume"] = self.volume_label
+        labels["music_volume"] = self.music_label
+        for name, label in labels.items():
+            if name in fields:
+                label.setText(tr("Mixed"))
 
     def set_settings(self, settings: Optional[ClipSettings], duration: Optional[float]) -> None:
         """Show `settings` (None = nothing selected) without emitting edits."""
@@ -125,7 +136,7 @@ class ShowingMixin:
                 value = getattr(edit, name)
                 if not slider.isSliderDown():
                     slider.setValue(round(value * 100))
-                value_label.setText(f"{value:+.2f}" if name == "brightness" else f"{value:.2f}")
+                value_label.setText(adjust_text(name, value))
             look_index = list(LOOKS).index(edit.look) if edit.look in LOOKS else 0
             self.look_group.button(look_index).setChecked(True)
             self.stabilize_box.setCurrentIndex(max(self.stabilize_box.findData(edit.stabilize), 0))
@@ -148,7 +159,7 @@ class ShowingMixin:
             self.rate_box.setCurrentIndex(max(self.rate_box.findData(edit.frame_rate), 0))
             self.gpu_box.setChecked(edit.use_gpu)
             self._show_format(edit)
-            self.preset_box.setCurrentIndex(0)
+            self.show_mixed(self.mixed)
         finally:
             self._updating = False
 

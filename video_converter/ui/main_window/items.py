@@ -7,14 +7,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtCore import (
+    QItemSelectionModel, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, Signal,
+)
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QWidget,
 )
 
 from ...core import MediaInfo
-from ...i18n import tr
+from ...i18n import join_parts, tr
 from ...project import ClipSettings
 from .. import icons, theme
 
@@ -126,10 +128,12 @@ class FileDelegate(QStyledItemDelegate):
             option.fontMetrics.elidedText(
                 item.path.stem, Qt.TextElideMode.ElideMiddle, int(first.width())))
         p.setPen(QColor(c["danger" if item.error else "muted"]))
+        second = item.note
+        if self.files.compact and item.length_text:
+            second = join_parts([item.length_text, second])
         p.drawText(
             first.translated(0, line + 2), flags,
-            option.fontMetrics.elidedText(
-                item.note, Qt.TextElideMode.ElideRight, int(first.width())))
+            option.fontMetrics.elidedText(second, Qt.TextElideMode.ElideRight, int(first.width())))
         p.restore()
 
     def _picture(
@@ -163,17 +167,18 @@ class FileDelegate(QStyledItemDelegate):
             p.setPen(QColor("#ffffff"))
             p.drawText(badge, Qt.AlignmentFlag.AlignCenter, item.length_text)
         number = self.files.number_of(item)
-        if selected or number:
+        several = self.files.count() > 1
+        if selected or number or several:
             dot = QRectF(area.left() + 5, area.top() + 5, 20, 20)
             if rtl:
                 dot.moveRight(area.right() - 5)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c["accent" if selected else "raised"]))
+            p.setPen(QPen(QColor(255, 255, 255, 200), 1.5) if not selected else Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c["accent"]) if selected else QColor(0, 0, 0, 120))
             p.drawEllipse(dot)
             if number:  # its place in the one video
-                p.setPen(QColor(c["accent_text" if selected else "text"]))
+                p.setPen(QColor(c["accent_text"] if selected else "#ffffff"))
                 p.drawText(dot, Qt.AlignmentFlag.AlignCenter, str(number))
-            else:
+            elif selected:
                 icons.icon("check", c["accent_text"],
                            14).paint(p,
                                      dot.adjusted(3, 3, -3, -3).toRect())
@@ -215,6 +220,13 @@ class MediaList(QListWidget):
             return 0
         return self.row(item.list_item) + 1
 
+    def tick_place(self, row: int) -> QRect:
+        """Where the tick of a line is: at the start of its picture."""
+        area = self.visualItemRect(self.item(row))
+        side = 34
+        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        return QRect(area.right() - side if rtl else area.left(), area.top(), side, side)
+
     def transition_place(self, row: int) -> QRect:
         """Where the mark for how clip `row` follows the one before it is: between the two."""
         if not self.numbered or row < 1:
@@ -223,6 +235,18 @@ class MediaList(QListWidget):
         return QRect(area.center().x() - 12, area.top() - 4, 24, 24)
 
     def mousePressEvent(self, event) -> None:
+        where = event.position().toPoint()
+        row = self.row(self.itemAt(where)) if self.itemAt(where) is not None else -1
+        if row >= 0 and event.button() == Qt.MouseButton.LeftButton and self.tick_place(
+                row).contains(where):
+            # The tick: this file is changed along with the others, or not any more.
+            item = self.item(row)
+            if not (item.isSelected() and len(self.selectedItems()) == 1):
+                item.setSelected(not item.isSelected())
+                if item is self.currentItem() and not item.isSelected():
+                    self.setCurrentItem(
+                        self.selectedItems()[0], QItemSelectionModel.SelectionFlag.NoUpdate)
+            return
         for row in range(1, self.count()) if self.numbered else ():
             if self.transition_place(row).contains(event.position().toPoint()):
                 item = self.item_of(self.item(row))

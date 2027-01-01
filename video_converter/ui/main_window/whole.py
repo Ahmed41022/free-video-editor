@@ -36,6 +36,7 @@ class WholeMixin:
         self._whole_file: Optional[Path] = None
         self._whole_token = 0
         self._whole_cancel: Optional[PausableEvent] = None
+        self.record_when_ready = False  # Record was pressed before the copy was there
         self._whole_at = 0.0  # where to carry on after it was made again
 
     # ----- its length and its parts
@@ -91,6 +92,7 @@ class WholeMixin:
                 self.player.load(None)
             self._delete_soon(self._whole_file)
             self._whole_file = None
+        self.record_when_ready = False
         if self.whole:
             self.whole = False
             self.clip_button.setChecked(True)
@@ -98,11 +100,18 @@ class WholeMixin:
             self._sync_whole_controls()
 
     def _sync_whole_controls(self) -> None:
-        """Cutting, comparing and the tools are for one clip."""
+        """Cutting, comparing and most tools are for one clip."""
         clip = not self.whole
+        self.timeline.set_read_only(self.whole)
         self.edit_row.setEnabled(clip)
         self.compare_button.setEnabled(clip and self.current is not None)
         self.whole_button.setChecked(self.whole)
+        for key, button in self.tool_buttons.items():
+            button.setEnabled(clip or key == "sound")
+        if not clip and self.tool not in ("", "sound"):
+            self.show_tool("")
+        self._selection_changed()
+        self._show_recording_state()
 
     def whole_changed(self) -> None:
         """Something the joined video is made of has changed: make the copy again, soon."""
@@ -128,6 +137,7 @@ class WholeMixin:
         target = self.tmpdir / f"whole_{token}.mp4"
         self._show_whole_timeline()
         self.whole_note.setText(tr("Putting the preview together…"))
+        self._show_recording_state()
 
         def work() -> None:
             path, problem = None, ""
@@ -159,6 +169,7 @@ class WholeMixin:
             return
         self._whole_cancel = None
         if path is None:
+            self.record_when_ready = False
             self.whole_note.setText(problem.splitlines()[0] if problem else "")
             return
         old, self._whole_file = self._whole_file, path
@@ -170,6 +181,10 @@ class WholeMixin:
             self._delete_soon(old)
         self.whole_note.setText("")
         self._show_whole_timeline()
+        self._show_recording_state()
+        if self.record_when_ready:
+            self.record_when_ready = False
+            self.start_recording()
 
     def _show_whole_timeline(self) -> None:
         """The clips one after the other, with their own pictures and sound."""

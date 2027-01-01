@@ -434,24 +434,6 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(self.panel.add_button.isEnabled())
         self.assertFalse(self.panel.duplicate_button.isEnabled())
 
-    def test_a_preset_chosen_in_the_inspector_leaves_the_texts_alone(self):
-        self.show(VideoEdit(texts=[TextItem(text="mine")], logo=Logo(file="x.png")))
-        self.inspector.set_presets(
-            {
-                "saved":
-                ClipSettings(
-                    edit=VideoEdit(texts=[TextItem(text="theirs")], logo=Logo(
-                        file="y.png"))).to_dict()
-            })
-        self.inspector.preset_box.setCurrentIndex(self.inspector.preset_box.findText("★ saved"))
-        edit = self.edits[-1][0].edit
-        self.assertEqual([t.text for t in edit.texts], ["mine"])
-        self.assertEqual(edit.logo.file, "y.png")
-        self.inspector.preset_box.setCurrentIndex(1)  # the first built-in preset
-        self.assertEqual([t.text for t in self.edits[-1][0].edit.texts], ["mine"])
-        self.assertEqual(
-            self.edits[-1][0].edit.logo.file, "y.png")  # it is the one the saved preset brought
-
 
 class OverlayViewTests(unittest.TestCase):
 
@@ -881,7 +863,7 @@ class MainWindowOverlayTests(unittest.TestCase):
             if QColor(image.pixel(x, y)).lightness() > 200)
         self.assertGreater(bright, 100)
 
-    def test_apply_to_all_copies_the_logo_but_not_the_texts(self):
+    def test_copying_the_edits_copies_the_logo_but_not_the_texts(self):
         self.window.add_paths([self.other])
         self.assertTrue(pump(TIMEOUT, lambda: all(not i.loading for i in self.window.items)))
         first, second = self.window.items
@@ -891,7 +873,7 @@ class MainWindowOverlayTests(unittest.TestCase):
             subtitles=Subtitles(file="a.srt", size=0.09))
         second.settings.edit.texts = [TextItem(text="second's own")]
         second.settings.edit.subtitles.file = "b.srt"
-        self.window.apply_to_all()
+        self.window.copy_settings_to_selected(first)
         self.assertEqual([t.text for t in second.settings.edit.texts], ["second's own"])
         self.assertEqual(second.settings.edit.logo, Logo(file=str(self.logo), size=0.3))
         self.assertEqual(
@@ -901,9 +883,8 @@ class MainWindowOverlayTests(unittest.TestCase):
 
     def test_the_list_summary_mentions_text_and_logo(self):
         self.set_edit(texts=[TextItem(text="hi")], logo=Logo(file=str(self.logo)), aspect=None)
-        summary = self.item.list_item.text().splitlines()[-1]
-        self.assertIn("text", summary)
-        self.assertIn("logo", summary)
+        self.assertIn("text", self.item.note)
+        self.assertIn("logo", self.item.note)
 
     def test_exporting_burns_the_text_in(self):
         self.set_edit(
@@ -911,7 +892,7 @@ class MainWindowOverlayTests(unittest.TestCase):
         out_dir = self.tmp / "exports"
         out_dir.mkdir(exist_ok=True)
         self.window._set_output_folder(out_dir)
-        self.window.export_current()
+        self.window.export_files([self.window.current])
         self.assertTrue(pump(60, lambda: not self.window.queue.busy), "the export never finished")
         result = next(out_dir.glob("clip*.mp4"))
         raw = subprocess.run(
@@ -927,7 +908,7 @@ class TimelineTrackTests(unittest.TestCase):
     def setUp(self):
         from video_converter.ui.timeline import Timeline
         self.timeline = Timeline()
-        self.timeline.resize(612, 120)
+        self.timeline.resize(612, 150)
         self.timeline.setDuration(10.0)
         self.timeline.show()
 
@@ -937,9 +918,9 @@ class TimelineTrackTests(unittest.TestCase):
             self.timeline)  # free it now: every widget left alive slows each later theme change
 
     def test_the_track_has_room_and_is_drawn(self):
-        from video_converter.ui.timeline import RULER_H, TEXT_H, THUMBS_H, WAVE_H
+        from video_converter.ui.timeline import LANE_H, RULER_H, THUMBS_H, WAVE_H
         self.assertGreaterEqual(
-            self.timeline.minimumHeight(), RULER_H + THUMBS_H + WAVE_H + TEXT_H)
+            self.timeline.minimumHeight(), RULER_H + THUMBS_H + WAVE_H + 3 * LANE_H)
         self.timeline.setTexts([[(2.0, 4.0)], [(6.0, 8.0), (9.0, 10.0)]], 1)
         self.assertEqual(self.timeline.text_spans, [[(2.0, 4.0)], [(6.0, 8.0), (9.0, 10.0)]])
         self.assertEqual(self.timeline.text_selected, 1)
@@ -948,7 +929,9 @@ class TimelineTrackTests(unittest.TestCase):
 
     def test_the_selected_text_is_drawn_in_another_color(self):
         self.timeline.setTexts([[(2.0, 4.0)], [(6.0, 8.0)]], 1)
-        lane_y = 18 + 46 + 4 + 30 + 4 + 4  # the thin track sits under the waveform
+        from video_converter.ui.timeline import RULER_H
+        # the thin track sits under the sound
+        lane_y = int(RULER_H + sum(self.timeline._heights()) + 3 + 3)
         image = self.timeline.grab().toImage()
         x1 = int(self.timeline._x(3.0))
         x2 = int(self.timeline._x(7.0))

@@ -85,7 +85,9 @@ class HidePanel(Rows):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.hint = faint(
-            tr("Cover a face, a name or a number plate, for as long as it is in the picture."))
+            tr(
+                "Cover a face, a name or a number plate. The box stays in one place: if what it "
+                "hides moves, make the box bigger or add more."))
         self.column.addWidget(self.hint)
         self.add_button = QPushButton(tr("Hide something"))
         self.add_button.setProperty("iconName", "hide")
@@ -153,6 +155,7 @@ class SpeedPanel(Rows):
                 _span(a, b), tr("Play this part like the rest"),
                 lambda: self.change(lambda s: s.edit.speeds.pop(n), tr("Speed of a part"))))
         box = QComboBox()
+        box.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         box.setAccessibleName(tr("Speed"))
         for value in sorted({*PART_SPEEDS, rate}):
             box.addItem(f"{value:g}×", value)
@@ -186,6 +189,7 @@ class VoicePanel(Rows):
         self.record_button.clicked.connect(self.recordRequested)
         self.column.addWidget(self.record_button)
         self.device_box = QComboBox()
+        self.device_box.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # a name in Latin
         self.device_box.setAccessibleName(tr("Microphone"))
         self.column.addWidget(self.device_box)
         self.status = faint()

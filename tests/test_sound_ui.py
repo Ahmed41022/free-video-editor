@@ -216,7 +216,7 @@ class SoundSectionTests(unittest.TestCase):
         self.assertTrue(self.inspector.normalize_box.isEnabled())
 
     def test_the_texts_are_plain_english(self):
-        self.assertEqual(self.inspector.normalize_box.text(), "Make the loudness even (−14 LUFS)")
+        self.assertEqual(self.inspector.normalize_box.text(), "Make quiet and loud parts even")
         self.assertEqual(self.inspector.duck_box.text(), "Lower the music when people talk")
         labels = {label.text() for label in self.inspector.audio_section.findChildren(QLabel)}
         for text in ("Volume", "Noise reduction", "Music", "Music volume"):
@@ -272,8 +272,7 @@ class MainWindowSoundTests(unittest.TestCase):
                 item.settings.edit.volume, item.settings.edit.normalize,
                 item.settings.edit.audio_denoise), (6.0, True, "light"))
         self.assertEqual(self.window.undo_stack.count(), 3)
-        self.assertIn("+6 dB", item.list_item.text())
-        self.assertIn("even loudness", item.list_item.text())
+        self.assertIn("sound", item.note)
         self.window.undo_stack.undo()
         self.assertEqual(item.settings.edit.audio_denoise, "off")
         self.assertEqual(inspector.noise_box.currentData(), "off")  # the panel follows
@@ -306,10 +305,14 @@ class MainWindowSoundTests(unittest.TestCase):
         item, inspector = self.window.current, self.window.inspector
         inspector.volume_slider.setValue(-4)
         inspector.normalize_box.setChecked(True)
-        job = self.window._make_job(item)
+        self.window.queue.pause()
+        self.window.export_files([item])
+        job = self.window.queue.jobs[-1]
         self.assertEqual((job.settings.edit.volume, job.settings.edit.normalize), (-4.0, True))
         inspector.volume_slider.setValue(5)  # later edits don't reach the snapshot
         self.assertEqual(job.settings.edit.volume, -4.0)
+        self.window.queue.cancel_all()
+        pump(TIMEOUT, lambda: not self.window.queue.busy)
 
     def test_each_file_keeps_its_own_sound_settings(self):
         other = self.tmp / "other.mp4"

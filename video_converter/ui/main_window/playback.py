@@ -24,6 +24,7 @@ class PlaybackMixin:
                 f"{format_time(seconds)} / {format_time(self.timeline.duration)}")
             return
         self.view.set_source_time(seconds)
+        self._show_caption()
         if self.current is not None and self.current.settings.edit.texts:
             self.view.set_overlay_time(self._overlay_time(self.current))
         duration = self.current.info.duration if self.current and self.current.info else None
@@ -39,7 +40,7 @@ class PlaybackMixin:
             edit = item.settings.edit
             result = output_duration(edit.segments(item.info.duration), edit.speed) or 0.0
             if abs(result - duration) > 0.05 and self.width() >= 1100:
-                text = join_parts([text, tr("{time} exported", time=format_time(result))])
+                text = join_parts([text, tr("{time} after cuts", time=format_time(result))])
         self.time_label.setText(text)
 
     def _on_duration(self, seconds: float) -> None:
@@ -53,6 +54,8 @@ class PlaybackMixin:
             icons.icon("pause" if playing else "play",
                        theme.colors()["window"]))
         self._play_voices()
+        if not playing and self.recorder is not None and self.recorder.duration() > 500:
+            self.stop_recording()  # the video has ended (or was stopped)
         if playing and self.compare_button.isChecked():
             self.compare_button.setChecked(False)
             self._compare_toggled(False)

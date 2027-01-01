@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from .parts import Note
 from ..captions import (
     ALIGNMENTS, BOX_OPACITY, IMAGE_EXTENSIONS, LOGO_CORNERS, LOGO_MARGIN, LOGO_OPACITY, LOGO_SIZE,
     MAX_TEXTS, OUTLINE_SIZE, SUBTITLE_EXTENSIONS, SUBTITLE_POSITIONS, SUBTITLE_SIZE, TEXT_SIZE,
@@ -45,7 +46,7 @@ def _percent_box(low: float, high: float, tip: str = "") -> QDoubleSpinBox:
 
 
 def _muted(text: str = "", wrap: bool = True) -> QLabel:
-    label = QLabel(text)
+    label = Note(text)
     label.setObjectName("muted")
     label.setWordWrap(wrap)
     return label
@@ -270,7 +271,7 @@ class CaptionsPanel(QWidget):
             here.setToolTip(tr("Use where the playhead is now on the finished video"))
             here.clicked.connect(lambda _=False, which=which: self.timeRequested.emit(which))
             row(tr("Show from") if which == "start" else tr("Until"), _row(edit, here))
-        self.time_error = QLabel()
+        self.time_error = Note()
         self.time_error.setObjectName("error")
         self.time_error.setWordWrap(True)
         self.time_error.hide()
@@ -314,7 +315,7 @@ class CaptionsPanel(QWidget):
             lambda: self.edited.emit(
                 lambda s: setattr(s.edit.logo, "file", ""), tr("Remove logo"), True))
         layout.addWidget(_row(self.logo_name, self.logo_choose, self.logo_remove))
-        self.logo_missing = QLabel(tr("The logo file can't be found. Choose it again."))
+        self.logo_missing = Note(tr("The logo file can't be found. Choose it again."))
         self.logo_missing.setObjectName("error")
         self.logo_missing.setWordWrap(True)
         layout.addWidget(self.logo_missing)
@@ -389,7 +390,7 @@ class CaptionsPanel(QWidget):
         self.edit_captions_button.setToolTip(tr("Fix the words and the times of the captions"))
         self.edit_captions_button.clicked.connect(self.editCaptionsRequested.emit)
         layout.addWidget(self.edit_captions_button)
-        self.sub_message = QLabel(tr("The subtitle file can't be found. Choose it again."))
+        self.sub_message = Note(tr("The subtitle file can't be found. Choose it again."))
         self.sub_message.setObjectName("error")
         self.sub_message.setWordWrap(True)
         layout.addWidget(self.sub_message)
