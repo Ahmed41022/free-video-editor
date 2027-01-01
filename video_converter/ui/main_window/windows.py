@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QDialog, QWidget
 
 from ... import autoupdate, destinations, i18n
 from ...core import format_time
@@ -14,13 +14,14 @@ from ...destinations import BY_KEY, EXPORT_FIELDS
 from ...i18n import isolate, join_parts, ntr, tr, trc
 from ...jobs import Clip, Job, JobState
 from ...project import OUTPUT_AUDIO, OUTPUT_VIDEO, ClipSettings
-from ...speech_models import MODELS, delete_model, is_downloaded
+from ...speech_models import MODELS, delete_model
 from ...timing import output_duration
 from ...video import fit_summary, format_warning, plan_geometry
 from ...video.fit import edit_fit
 from ...video.quick import why_not
 from .. import dialogs
 from ..export_window import ExportWindow
+from ..model_downloads import ModelRow
 from ..parts import repolish
 from ..queue_panel import about
 from ..search import Entry, SearchWindow
@@ -694,34 +695,34 @@ class WindowsMixin:
         window.note(
             "captions",
             tr(
-                "To write captions, the app uses one of these. Each works on this PC and is "
-                "downloaded once, when you first need it."))
-        for key, model in MODELS.items():
-            ready = is_downloaded(model, self.models_root)
-            text = join_parts([model.display_label, isolate(model.size_text)])
-            _, button, hint = window.button(
-                "captions", text, tr("Delete"), lambda: None,
-                tr("On this PC") if ready else tr("Not downloaded yet"))
-            button.setVisible(ready)
-            button.clicked.connect(
-                lambda _=False, key=key, button=button, hint=hint: self._delete_model(
-                    key, button, hint, window))
+                "To write captions, the app uses one of these, and one is enough. It is "
+                "downloaded once, here or the first time you make captions, and then works "
+                "without internet."))
+        for key in MODELS:
+            row = ModelRow(key, self.model_downloads, self.models_root)
+            row.deleteRequested.connect(lambda key, row=row: self._delete_model(key, row, window))
+            window.add("captions", row)
         window.finish()
         return window
 
-    def _delete_model(self, key: str, button: QPushButton, hint: QLabel, parent: QWidget) -> None:
+    def _delete_model(self, key: str, row: ModelRow, parent: QWidget) -> None:
         model = MODELS[key]
         if not dialogs.question(parent, tr("Delete “{name}”?", name=model.display_label),
-                                tr("It is downloaded again when you need it."), tr("Delete"),
+                                tr("You can download it again at any time."), tr("Delete"),
                                 danger=True):
             return
         try:
             delete_model(model, self.models_root)
         except OSError as exc:
             dialogs.tell(parent, tr("Couldn't delete it"), str(exc.strerror or exc))
-            return
-        button.hide()
-        hint.setText(tr("Not downloaded yet"))
+        row.refresh()
+
+    def _model_ready(self, key: str) -> None:
+        """A download has ended, perhaps long after Settings was closed."""
+        self.statusBar().showMessage(
+            tr(
+                "“{name}” is on this PC. You can make captions now.",
+                name=MODELS[key].display_label), 6000)
 
     def set_gpu_choice(self, on: bool) -> None:
         """The graphics card for exports: for the files that are open, and every one after."""

@@ -571,7 +571,6 @@
   "The result can't be saved over {name}, a file it is made from. Choose another name or folder.": "لا يمكن حفظ النتيجة فوق الملف {name} لأنها مصنوعة منه. اختر اسمًا أو مجلدًا آخر.",
   "This GIF runs {length} and may come out at about {size:.0f} MB, and GIFs get big fast. Shorten the clip, or lower the width or frame rate.": "مدة هذا الـ GIF {length} وقد يصل حجمه إلى نحو {size:.0f} MB، وملفات GIF تكبر بسرعة. قصّر المقطع، أو قلّل العرض أو معدل الإطارات.",
   "This export is too complicated to start (too many cuts or texts at once). Try fewer, or export in parts.": "هذا التصدير معقد جدًا ليبدأ (قطوع أو نصوص كثيرة دفعة واحدة). جرّب عددًا أقل، أو صدّر على أجزاء.",
-  "Another copy of the app is downloading this model…": "نسخة أخرى من التطبيق تنزّل هذا النموذج حاليًا…",
   "Another copy of the app is still downloading this model. Try again when it has finished.": "ما زالت نسخة أخرى من التطبيق تنزّل هذا النموذج. حاول مرة أخرى بعد أن تنتهي.",
   "Back to editing": "العودة إلى التحرير",
   "Back to {name}": "العودة إلى {name}",
@@ -1051,7 +1050,6 @@
   "Go to it": "الانتقال إليه",
   "If your PC has less, the export can fail or make everything slow.": "إذا كانت ذاكرة جهازك أقل فقد يفشل التصدير أو يبطئ كل شيء.",
   "It didn't work, and the reason isn't known.": "لم ينجح، والسبب غير معروف.",
-  "It is downloaded again when you need it.": "يُنزَّل من جديد عندما تحتاجه.",
   "Leave anyway": "المغادرة على أي حال",
   "Leave without saving?": "المغادرة دون حفظ؟",
   "Let go to start": "أفلتها للبدء",
@@ -1063,7 +1061,6 @@
   "Make them again…": "إنشاؤها من جديد…",
   "No graphics card that can help was found, so exports use the processor.": "لم يُعثر على بطاقة رسومات يمكنها المساعدة، لذلك يستخدم التصدير المعالج.",
   "No sound. Long GIFs get very big; a few seconds is best.": "بلا صوت. ملفات GIF الطويلة تكبر كثيرًا، والأفضل بضع ثوانٍ.",
-  "Not downloaded yet": "لم يُنزَّل بعد",
   "Nothing changes but your edits.": "لا يتغير شيء سوى تعديلاتك.",
   "Nothing found. Try another word, like “trim” or “music”.": "لا نتائج. جرّب كلمة أخرى، مثل «قص» أو «موسيقى».",
   "Only .srt and .vtt caption files can be edited here": "يمكن تعديل ملفات الترجمة النصية بصيغة srt. وvtt. فقط من هنا",
@@ -1107,7 +1104,6 @@
   "This file can't be read": "تعذّرت قراءة هذا الملف",
   "This file is only sound": "هذا الملف صوت فقط",
   "This removes the work from the app: its list of files and your changes. Your videos are not deleted or changed.": "يزيل هذا العمل من التطبيق: قائمة ملفاته وتغييراتك. لا تُحذف مقاطع الفيديو ولا تتغير.",
-  "To write captions, the app uses one of these. Each works on this PC and is downloaded once, when you first need it.": "لكتابة الترجمة النصية يستخدم التطبيق أحد هذه النماذج. يعمل كل منها على هذا الكمبيوتر ويُنزَّل مرة واحدة عندما تحتاجه أول مرة.",
   "Up to 1080p and 60 frames a second, as a file any phone plays.": "حتى 1080p و60 إطارًا في الثانية، كملف يعمل على أي هاتف.",
   "Use a caption file I have…": "استخدام ملف ترجمة نصية لدي…",
   "Version {version}": "الإصدار {version}",
@@ -1162,5 +1158,10 @@
   "The folder it is saved in isn't there. Choose another one, then try again.": "مجلد الحفظ غير موجود. اختر مجلدًا آخر ثم أعد المحاولة.",
   "There is no room for a caption there.": "لا يوجد مكان لسطر هناك.",
   "{name} isn't where it was. Put it back, then press Try again.": "{name} ليس في مكانه. أعده ثم اضغط «إعادة المحاولة».",
-  "{name} wasn't exported": "لم يُصدَّر {name}"
+  "{name} wasn't exported": "لم يُصدَّر {name}",
+  "Downloading… {percent}": "جارٍ التنزيل… {percent}",
+  "This is being downloaded already. Waiting for it…": "يجري تنزيله بالفعل. في انتظار اكتماله…",
+  "To write captions, the app uses one of these, and one is enough. It is downloaded once, here or the first time you make captions, and then works without internet.": "لكتابة الترجمة النصية يستخدم التطبيق أحد هذه النماذج، ويكفي واحد منها. يُنزَّل مرة واحدة، من هنا أو عندما تنشئ ترجمة نصية أول مرة، ثم يعمل دون إنترنت.",
+  "You can download it again at any time.": "يمكنك تنزيله من جديد في أي وقت.",
+  "“{name}” is on this PC. You can make captions now.": "«{name}» موجود على هذا الكمبيوتر. يمكنك إنشاء ترجمة نصية الآن."
 }

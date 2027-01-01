@@ -166,6 +166,10 @@ class SettingsWindow(QDialog):
         self.columns[page].addWidget(faint(text))
         self.columns[page].addSpacing(20)
 
+    def add(self, page: str, widget: QWidget) -> None:
+        """A row of its own kind."""
+        self._add(page, widget, "")
+
     def remark(self, page: str, text: str) -> None:
         """A line in the place of a setting that can't be used here."""
         self._add(page, faint(text), "")

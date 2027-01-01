@@ -251,7 +251,7 @@ class AutoCaptionsDialog(Dialog):
             self.bar.setRange(0, 0)
             return
         if phase == WAITING:
-            self.status.setText(tr("Another copy of the app is downloading this model…"))
+            self.status.setText(tr("This is being downloaded already. Waiting for it…"))
             self.bar.setRange(0, 0)
             return
         self.bar.setRange(0, 1000)

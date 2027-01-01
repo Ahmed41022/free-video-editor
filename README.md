@@ -191,7 +191,7 @@ accurate to be, and tick **Translate to English** if you want them in English wh
   its model is downloaded once from Hugging Face (the official `Systran/faster-whisper-*` repositories, over
   HTTPS; no other site is contacted for this) into `%LOCALAPPDATA%\Free Video Editor\models`. Each file is checked
   against a SHA-256 hash that is built into the program, and a download can be cancelled and picks up where it
-  stopped. After that, captions work with no internet. **Settings → Captions** shows what is on this PC and deletes it.
+  stopped. After that, captions work with no internet. **Settings → Captions** downloads and deletes them too.
 - **What is listened to**: the original file between its start and end (cuts are ignored, so if you put a cut part back
   its captions are there).
 - **The result** is saved as `name.srt` next to the video (`name (1).srt` if that exists) and put on the video, in one

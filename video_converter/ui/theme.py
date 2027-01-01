@@ -283,6 +283,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QLabel#onTint {{ color: {c['tint_text']}; font-weight: 600; }}
         QLabel#cardTitle {{ font-weight: 600; }}
         QLabel#cardPicture {{ background: {c['video_bg']}; border-radius: 10px; }}
+        QLabel#good {{ color: {c['success']}; }}
         QLabel#warning {{ color: {c['warning']}; }}
         QLabel#key {{ background: {c['raised']}; border-radius: 5px; padding: 2px 7px; }}
         QLabel#error {{ color: {c['danger']}; }}

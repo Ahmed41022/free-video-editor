@@ -1,6 +1,7 @@
 """What the window of version 4 does that the earlier one didn't: several files at once, one video,
 marking parts, hiding things, recordings, destinations, Find anything, and updates by itself."""
 
+import dataclasses
 import os
 import subprocess
 import tempfile
@@ -24,7 +25,9 @@ except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
 from video_converter import autoupdate, destinations  # noqa: E402
-from video_converter.core import MediaInfo, find_ffmpeg, probe_media  # noqa: E402
+from video_converter.core import (  # noqa: E402
+    ConversionCancelled, MediaInfo, find_ffmpeg, probe_media,
+)
 from video_converter.destinations import BY_KEY, DESTINATIONS  # noqa: E402
 from video_converter.project import OUTPUT_AUDIO, ClipSettings  # noqa: E402
 from video_converter.sound import VoiceClip  # noqa: E402
@@ -913,6 +916,108 @@ class SettingsTests(WindowCase):
         speech_models.delete_model(model, root)
         self.assertFalse(folder.exists())
         speech_models.delete_model(model, root)  # nothing there: nothing happens
+
+
+class ModelDownloadTests(WindowCase):
+    """Getting a speech model from Settings. The network is a stand-in."""
+
+    def setUp(self):
+        super().setUp()
+        from tests.test_speech_models import FakeServer, tiny_model
+        from video_converter import speech_models
+
+        self.root = self.tmp / f"models-{self.id().split('.')[-1]}"
+        self.server, self.gate = FakeServer(), threading.Event()
+        self.gate.set()
+        models = {
+            "fast": tiny_model(),
+            "balanced": dataclasses.replace(tiny_model(), folder="two")
+        }
+
+        def download(model, root, report, cancel_event):
+            report(0.5, 1, 2)
+            while not self.gate.wait(0.02):
+                if cancel_event.is_set():
+                    raise ConversionCancelled()
+            return speech_models.download_model(
+                model, root, report, cancel_event, open_=self.server)
+
+        patch = mock.patch.dict(speech_models.MODELS, models)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.window.models_root = self.root
+        self.window.model_downloads._download = download
+        self.addCleanup(self.gate.set)
+
+    def rows(self, settings):
+        from video_converter.ui.model_downloads import ModelRow
+
+        return {row.key: row for row in settings.findChildren(ModelRow)}
+
+    def test_it_is_downloaded_checked_and_can_be_deleted_again(self):
+        settings = self.window.build_settings("captions")
+        row = self.rows(settings)["fast"]
+        self.assertEqual(row.button.text(), "Download")
+        self.gate.clear()
+        row.button.click()
+        self.assertTrue(pump(5, lambda: "50%" in row.status.text()))
+        self.assertEqual(row.button.text(), "Cancel")
+        self.assertFalse(row.bar.isHidden())
+        self.gate.set()
+        self.assertTrue(pump(10, lambda: row.button.text() == "Delete"))
+        self.assertEqual(row.status.text(), "On this PC")
+        self.assertTrue(row.bar.isHidden())
+        self.assertIn("make captions now", self.window.messages.words.text())
+        with mock.patch.object(dialogs, "question", return_value=True):
+            row.button.click()
+        self.assertEqual(row.button.text(), "Download")
+        self.assertFalse((self.root / "tiny").exists())
+
+    def test_it_goes_on_while_settings_is_closed_and_is_shown_when_it_opens_again(self):
+        first = self.window.build_settings("captions")
+        self.gate.clear()
+        self.rows(first)["fast"].button.click()
+        self.rows(first)["balanced"].button.click()
+        self.assertTrue(pump(5, lambda: "50%" in self.rows(first)["fast"].status.text()))
+        self.assertEqual(self.rows(first)["balanced"].status.text(), "Waiting")
+        first.reject()
+        first.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        again = self.rows(self.window.build_settings("captions"))
+        self.assertEqual(again["fast"].button.text(), "Cancel")
+        self.gate.set()
+        self.assertTrue(
+            pump(
+                10, lambda: all(
+                    r.button.text() == "Delete" for r in (again["fast"], again["balanced"]))))
+
+    def test_cancelling_and_trying_again_after_a_problem(self):
+        row = self.rows(self.window.build_settings("captions"))["fast"]
+        self.gate.clear()
+        row.button.click()
+        self.assertTrue(pump(5, lambda: "50%" in row.status.text()))
+        row.button.click()
+        self.assertEqual(row.button.text(), "Download")
+        self.assertTrue(pump(5, lambda: self.window.model_downloads._thread is None))
+        self.assertFalse((self.root / "tiny").exists())
+        self.gate.set()
+        working, self.server.fail_after = self.server.fail_after, 1
+        row.button.click()
+        self.assertTrue(pump(10, lambda: row.button.text() == "Try again"))
+        self.assertIn("internet", row.status.text())
+        self.server.fail_after = working
+        row.button.click()
+        self.assertTrue(pump(10, lambda: row.button.text() == "Delete"))
+
+    def test_closing_the_app_stops_it(self):
+        row = self.rows(self.window.build_settings("captions"))["fast"]
+        self.gate.clear()
+        row.button.click()
+        self.assertTrue(pump(5, lambda: "50%" in row.status.text()))
+        thread = self.window.model_downloads._thread
+        self.window.close()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
 
 
 class ToolTests(WindowCase):

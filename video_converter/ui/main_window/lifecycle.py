@@ -103,6 +103,7 @@ class LifecycleMixin:
         self._install_on_close()
         QApplication.instance().removeEventFilter(self)
         self.queue.shutdown()
+        self.model_downloads.stop()
         self.player.load(None)  # lets go of the preview copy's file
         self.closed = True
         if self.instance is not None:

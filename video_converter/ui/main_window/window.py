@@ -16,6 +16,7 @@ from ... import APP_NAME, __version__, tempclean, updates
 from ...jobs import JobQueue, can_pair, pairs_allowed
 from ...procs import DaemonPool, ProcessRegistry
 from ...proxy import ProxyMaker
+from ..model_downloads import ModelDownloads
 from ..player import Player
 from ..queue_panel import QueueBridge
 from .captions import CaptionsMixin
@@ -94,6 +95,8 @@ class MainWindow(LayoutMixin, PreferencesMixin, LibraryMixin, SelectionMixin, Ed
         self.theme_choice = "system"
         self.models_root: Optional[
             Path] = None  # where the speech models are kept (None = the app's own folder)
+        self.model_downloads = ModelDownloads(self)
+        self.model_downloads.finished.connect(self._model_ready)
         self.tmpdir = Path(tempfile.mkdtemp(prefix="videoconverter-"))
         tempclean.mark_owner(
             self.tmpdir)  # so a later start doesn't sweep this folder up while the window is open
