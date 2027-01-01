@@ -10,7 +10,9 @@ from typing import Callable, Optional
 
 from ..i18n import N_, tr
 from ..sound import Loudness, Sound, master_filters, music_args, parse_loudness, voice_filters
-from ..timing import Range, Segment, kept_segments, output_duration
+from ..timing import (
+    PartSpeed, Range, Segment, kept_segments, normalize_speeds, output_duration, with_speeds,
+)
 from .checks import check_music, check_trim, music_length_error, no_segments_error
 from .commands import trim_args
 from .errors import ConversionError
@@ -49,6 +51,7 @@ class ConversionJob:
     sound: Sound = field(default_factory=Sound)  # volume, loudness, noise reduction, music
     # False: the output name was chosen as free, and is made another if it gets taken
     overwrite: bool = True
+    speeds: list[PartSpeed] = field(default_factory=list)  # parts with a speed of their own
 
 
 def measure_loudness(
@@ -133,7 +136,8 @@ def convert(
     check_trim(job.start, job.end)
 
     info = probe_media(ffmpeg, job.source)
-    segments = kept_segments(job.keep, job.start, job.end, info.duration)
+    segments = with_speeds(
+        kept_segments(job.keep, job.start, job.end, info.duration), normalize_speeds(job.speeds))
     if not segments:
         raise no_segments_error()
     sound = job.sound

@@ -18,7 +18,7 @@ from ..sound import Loudness, master_filters, music_args
 from ..timing import Segment, clamp_speed, frame_margin, relative, select_filters
 from .card import OnCard, card_filters, card_input_args
 from .edit import STABILIZE, VideoEdit
-from .filters import clip_graph, rotation_args
+from .filters import clip_graph, part_rate, rotation_args
 from .geometry import plan_geometry
 from .memory import DEFAULT_FPS
 from .rates import _rate_text, edit_rate, encoder_level, native_rate, output_rate
@@ -319,7 +319,8 @@ def detect_command(
     `segments` and `fps` are the export's own, so both passes see the same frames."""
     shakiness = STABILIZE[edit.stabilize][0]
     graph = select_filters(
-        "[0:v:0]", "[t]", relative(segments), audio=False, margin=frame_margin(fps))
+        "[0:v:0]", "[t]", relative(segments), audio=False, margin=frame_margin(fps),
+        fps=part_rate(fps))
     graph.append(f"[t]vidstabdetect=shakiness={shakiness}:accuracy=15:result={transforms}[d]")
     return [
         ffmpeg, *_HEAD, *input_args(segments, source), "-filter_complex", ";".join(graph), "-map",

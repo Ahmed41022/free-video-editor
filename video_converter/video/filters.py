@@ -82,6 +82,12 @@ def build_filter_graph(
         f"[blurred{tag}][front{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1{out}")
 
 
+def part_rate(fps: Optional[float]) -> str:
+    """The steady frame rate of a part with its own speed: the source's. (The stabilizer's two
+    passes both use it, so they see the same frames.)"""
+    return _rate_text(native_rate(fps)) if fps else "30"
+
+
 def tempo_filters(edit: VideoEdit, info: MediaInfo, fps: Optional[float | Fraction]) -> list[str]:
     """The filters for the speed and for the steady frame rate `fps`, when there is one."""
     speed = clamp_speed(edit.speed)
@@ -141,7 +147,8 @@ def clip_graph(
             filters.append(f"{source}{','.join(ROTATE_FILTERS[info.display_rotation])}[up{tag}]")
             source = f"[up{tag}]"
         filters += select_filters(
-            source, timed, rel, audio=False, tag=tag, margin=frame_margin(info.fps))
+            source, timed, rel, audio=False, tag=tag, margin=frame_margin(info.fps),
+            fps=part_rate(info.fps))
         tempo = []
         strength = STABILIZE.get(edit.stabilize)
         if transforms and strength:

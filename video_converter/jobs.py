@@ -152,7 +152,7 @@ def run_job(ffmpeg: str, job: Job, on_progress: Callable[[float], None]) -> Path
         audio = ConversionJob(
             job.source, output, job.settings.audio_quality, edit.start, edit.end, edit.keep,
             edit.speed, edit.reverse, edit.audio_fade_in, edit.audio_fade_out, edit.sound,
-            overwrite=False)
+            overwrite=False, speeds=edit.speeds)
         return convert(ffmpeg, audio, on_progress, job.cancel_event)
     return convert_video(
         ffmpeg, VideoJob(job.source, output, edit, overwrite=False), on_progress, job.cancel_event,

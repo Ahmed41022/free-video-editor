@@ -12,6 +12,80 @@ from typing import Iterable, Optional
 
 Range = tuple[float, float]
 Segment = tuple[float, Optional[float]]  # the end is None only when the length is unknown
+PartSpeed = tuple[float, float, float]  # a part of the source (start, end) and its own speed
+
+
+class Part(tuple):
+    """A segment that plays at a speed of its own: (start, end), with `rate` beside it. Every
+    other segment is a plain tuple, which plays at 1."""
+    rate: float
+
+    def __new__(cls, a: float, b: Optional[float], rate: float) -> "Part":
+        part = super().__new__(cls, (a, b))
+        part.rate = rate
+        return part
+
+
+def rate_of(segment: Segment) -> float:
+    return getattr(segment, "rate", 1.0)
+
+
+def _like(segment: Segment, a: float, b: Optional[float]) -> Segment:
+    """The segment a..b at the speed of `segment`."""
+    rate = rate_of(segment)
+    return (a, b) if rate == 1.0 else Part(a, b, rate)
+
+
+def played_length(segment: Segment) -> Optional[float]:
+    """How long `segment` plays at its own speed (before the speed of the whole file)."""
+    a, b = segment
+    return None if b is None else (b - a) / rate_of(segment)
+
+
+def normalize_speeds(speeds: Iterable[PartSpeed]) -> list[PartSpeed]:
+    """Sorted parts that don't overlap (a later one in the list wins), without those at 1."""
+    clean: list[PartSpeed] = []
+    for a, b, rate in speeds:
+        a, b, rate = max(float(a), 0.0), float(b), clamp_speed(float(rate))
+        if b - a < 0.01:
+            continue
+        rest: list[PartSpeed] = []
+        for c, d, other in clean:
+            if c < a:
+                rest.append((c, min(d, a), other))
+            if d > b:
+                rest.append((max(c, b), d, other))
+        clean = [part for part in rest if part[1] - part[0] >= 0.01]
+        if abs(rate - 1.0) > _EPS:
+            clean.append((a, b, rate))
+    merged: list[PartSpeed] = []
+    for a, b, rate in sorted(clean):
+        if merged and abs(merged[-1][1] - a) < 0.001 and abs(merged[-1][2] - rate) < _EPS:
+            merged[-1] = (merged[-1][0], b, rate)
+        else:
+            merged.append((a, b, rate))
+    return merged
+
+
+def with_speeds(segments: list[Segment], speeds: list[PartSpeed]) -> list[Segment]:
+    """`segments`, divided where a part with its own speed starts and ends."""
+    if not speeds:
+        return segments
+    result: list[Segment] = []
+    for a, b in segments:
+        at = a
+        for c, d, rate in speeds:
+            c, d = max(c, a), d if b is None else min(d, b)
+            if d - c < 0.01:
+                continue
+            if c - at > _EPS:
+                result.append((at, c))
+            result.append(Part(c, d, rate))
+            at = d
+        if b is None or b - at > _EPS:
+            result.append((at, b))
+    return result
+
 
 MIN_PART = 0.1  # shortest part the editor makes, in seconds
 SNAP_EDGE = 0.05  # kept ranges this close to the very start or end reach it
@@ -178,7 +252,8 @@ def snap_segments(segments: list[Segment], fps: Optional[float],
         return list(segments)
     rate = frame_rate(fps)
     snapped: list[Segment] = []
-    for a, b in segments:
+    for segment in segments:
+        a, b = segment
         a = round(a * rate) / rate
         if b is not None:
             b = round(b * rate) / rate
@@ -186,10 +261,12 @@ def snap_segments(segments: list[Segment], fps: Optional[float],
                 b = min(b, duration)  # the last frame can't reach past the end of the file
             if b - a < 0.5 / rate:
                 continue  # shorter than one frame: nothing of it would show
-        if snapped and snapped[-1][1] is not None and a - snapped[-1][1] <= _EPS:
-            snapped[-1] = (snapped[-1][0], b)  # the gap between two parts was less than a frame
+        if (snapped and snapped[-1][1] is not None and a - snapped[-1][1] <= _EPS
+                and rate_of(snapped[-1]) == rate_of(segment)):
+            # the gap between two parts was less than a frame
+            snapped[-1] = _like(segment, snapped[-1][0], b)
         else:
-            snapped.append((a, b))
+            snapped.append(_like(segment, a, b))
     if snapped or not segments:
         return snapped
     # Every part is shorter than a frame (a trim of a few milliseconds): none of them would show,
@@ -208,31 +285,34 @@ def frame_margin(fps: Optional[float]) -> float:
 
 
 def segments_length(segments: list[Segment]) -> Optional[float]:
+    """How much of the source the segments are (not how long they play)."""
     if any(b is None for _, b in segments):
         return None
     return sum(b - a for a, b in segments)
 
 
 def output_duration(segments: list[Segment], speed: float = 1.0) -> Optional[float]:
-    length = segments_length(segments)
-    return None if length is None else length / clamp_speed(speed)
+    if any(b is None for _, b in segments):
+        return None
+    return sum(played_length(segment) for segment in segments) / clamp_speed(speed)
 
 
 def source_to_output(t: float, segments: list[Segment], speed: float = 1.0,
                      reverse: bool = False) -> Optional[float]:
     """Where source time `t` lands in the export, or None if it's cut out."""
     done = 0.0
-    for i, (a, b) in enumerate(segments):
+    for i, segment in enumerate(segments):
+        a, b = segment
         last = i == len(segments) - 1
         if a <= t and (b is None or t < b or (last and t == b)):
-            position = (done + t - a) / clamp_speed(speed)
+            position = (done + (t - a) / rate_of(segment)) / clamp_speed(speed)
             if reverse:
                 total = output_duration(segments, speed)
                 return None if total is None else max(total - position, 0.0)
             return position
         if b is None:
             break
-        done += b - a
+        done += played_length(segment)
     return None
 
 
@@ -257,11 +337,12 @@ def output_spans_to_source(
                              total - start) if reverse and total is not None else (start, end)
     spans: list[Range] = []
     done = 0.0
-    for a, b in segments:
-        length = (b - a) if b is not None else math.inf
+    for segment in segments:
+        (a, b), rate = segment, rate_of(segment)
+        length = played_length(segment) if b is not None else math.inf
         lo, hi = max(low_bound, done / speed), min(high_bound, (done + length) / speed)
         if hi - lo > 0:
-            spans.append((a + lo * speed - done, a + hi * speed - done))
+            spans.append((a + (lo * speed - done) * rate, a + (hi * speed - done) * rate))
         if b is None:
             break
         done += length
@@ -303,7 +384,7 @@ def _n(value: float, places: int = 3) -> str:
 def relative(segments: list[Segment]) -> list[Segment]:
     """Segments measured from the first one's start, which is where the input seek lands."""
     base = segments[0][0]
-    return [(a - base, None if b is None else b - base) for a, b in segments]
+    return [_like(s, s[0] - base, None if s[1] is None else s[1] - base) for s in segments]
 
 
 def _cut_fades(after_cut: bool, before_cut: bool, length: Optional[float]) -> str:
@@ -322,27 +403,46 @@ def _cut_fades(after_cut: bool, before_cut: bool, length: Optional[float]) -> st
     return "".join("," + f for f in fades)
 
 
+def _own_speed(segment: Segment, audio: bool, fps: Optional[object]) -> str:
+    """The filters that play a part at its own speed (they follow others, so they start with a
+    comma)."""
+    rate, length = rate_of(segment), played_length(segment)
+    if rate == 1.0:
+        return ""
+    exact = "" if length is None else _n(length, 6)
+    if audio:
+        steps = [f"atempo={f:.6g}" for f in atempo_factors(rate)]
+        steps += [f"apad=whole_dur={exact}", f"atrim=duration={exact}"] if exact else []
+    else:
+        steps = [f"setpts=PTS/{rate:.6g}", f"fps={fps or 30}"]
+        if exact:
+            steps += ["tpad=stop_mode=clone:stop_duration=1", f"trim=duration={exact}"]
+    return "".join("," + step for step in steps)
+
+
 def select_filters(
         src: str, out: str, segments: list[Segment], audio: bool, tag: str = "",
-        margin: float = 0.0) -> list[str]:
+        margin: float = 0.0, fps: Optional[object] = None) -> list[str]:
     """Filters that keep `segments` (relative to the input start) of stream `src` and play
     them back to back as `out`. A picture's cuts move `margin` seconds earlier (see
-    `frame_margin`); the sound's never do."""
+    `frame_margin`); the sound's never do. A picture's part with its own speed comes out at the
+    steady rate `fps` and exactly as long as its sound, or the two would drift apart."""
     setpts = "asetpts" if audio else "setpts"
     if len(segments) <= 1:
-        return [f"{src}{setpts}=PTS-STARTPTS{out}"]
+        return [f"{src}{setpts}=PTS-STARTPTS{_own_speed(segments[0], audio, fps)}{out}"]
     kind = "a" if audio else "v"
     trim, split = ("atrim", "asplit") if audio else ("trim", "split")
     copies = [f"[{kind}in{tag}_{i}]" for i in range(len(segments))]
     pieces = [f"[{kind}seg{tag}_{i}]" for i in range(len(segments))]
     filters = [f"{src}{split}={len(segments)}{''.join(copies)}"]
-    for i, (copy, piece, (a, b)) in enumerate(zip(copies, pieces, segments)):
-        length = None if b is None else b - a
+    for i, (copy, piece, segment) in enumerate(zip(copies, pieces, segments)):
+        (a, b), length = segment, played_length(segment)
         a = max(a - margin, 0.0)
         bounds = f"start={_n(a, 6)}" + (
             f":end={_n(max(b - margin, 0.0), 6)}" if b is not None else "")
         fades = _cut_fades(i > 0, i < len(segments) - 1, length) if audio else ""
-        filters.append(f"{copy}{trim}={bounds},{setpts}=PTS-STARTPTS{fades}{piece}")
+        own = _own_speed(segment, audio, fps)
+        filters.append(f"{copy}{trim}={bounds},{setpts}=PTS-STARTPTS{own}{fades}{piece}")
     flags = "v=0:a=1" if audio else "v=1:a=0"
     filters.append(f"{''.join(pieces)}concat=n={len(segments)}:{flags}{out}")
     return filters
@@ -375,7 +475,7 @@ def audio_filters(
         # areverse replays the old timestamps in reverse order, which are uneven after cuts.
         chain += ["areverse", "asetpts=N/SR/TB"]
     chain += fade_filters(fade_in, fade_out, output_duration(rel, speed), audio=True)
-    if len(rel) <= 1 and not chain and not always:
+    if len(rel) <= 1 and not chain and not always and rate_of(rel[0]) == 1.0:
         return ""
     if not chain:
         return ";".join(select_filters(src, out, rel, audio=True, tag=tag))

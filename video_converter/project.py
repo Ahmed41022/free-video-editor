@@ -13,7 +13,9 @@ from .core import DEFAULT_QUALITY, QUALITY_PRESETS, output_path_for
 from .i18n import N_, join_parts, ntr, tr
 from .output import GIF_FPS_RANGE, GIF_WIDTH_RANGE, OUTPUT_FORMATS, TARGET_RANGE
 from .sound import AUDIO_DENOISE, MUSIC_VOLUME_MAX, MUSIC_VOLUME_MIN, VOLUME_MAX, VOLUME_MIN
-from .timing import FADE_MAX, SPEED_MAX, SPEED_MIN, normalize_keep, removed_parts
+from .timing import (
+    FADE_MAX, SPEED_MAX, SPEED_MIN, normalize_keep, normalize_speeds, removed_parts,
+)
 from .video import (
     ADJUSTMENTS, FIT_MODES, FRAME_RATES, LOOKS, RESOLUTIONS, STABILIZE, UP_TO_1080, VIDEO_QUALITY,
     VideoEdit, output_tag,
@@ -38,6 +40,7 @@ class ClipSettings:
         aspect = data["edit"]["aspect"]
         data["edit"]["aspect"] = list(aspect) if aspect else None
         data["edit"]["keep"] = [list(r) for r in self.edit.keep]
+        data["edit"]["speeds"] = [list(r) for r in self.edit.speeds]
         return data
 
     @classmethod
@@ -93,6 +96,11 @@ class ClipSettings:
                 keep = _load_keep(value)
                 if keep is not None:
                     settings.edit.keep = keep
+                continue
+            if name == "speeds":
+                speeds = _load_speeds(value)
+                if speeds is not None:
+                    settings.edit.speeds = speeds
                 continue
             if name in ("start", "end") and value is not None and not _time_value(value):
                 continue
@@ -169,6 +177,18 @@ def _load_keep(value: Any) -> Optional[list[tuple[float, float]]]:
     return normalize_keep(ranges)
 
 
+def _load_speeds(value: Any) -> Optional[list[tuple[float, float, float]]]:
+    """Parts with their own speed from saved data, or None if anything about them is off."""
+    if not isinstance(value, (list, tuple)) or len(value) > MAX_KEPT_RANGES:
+        return None
+    for item in value:
+        if not (isinstance(item,
+                           (list, tuple)) and len(item) == 3 and all(_time_value(v) for v in item)
+                and item[0] < item[1] and SPEED_MIN <= item[2] <= SPEED_MAX):
+            return None
+    return normalize_speeds(value)
+
+
 def _compatible(default: Any, value: Any) -> bool:
     """Whether a loaded `value` has the right type for a field whose default is `default`."""
     number = isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -185,7 +205,7 @@ def _compatible(default: Any, value: Any) -> bool:
 
 # Settings that describe how a particular file is framed and cut, as opposed to
 # how it should be exported. "Apply to all" and presets leave these alone.
-FRAMING_FIELDS = ("pos_x", "pos_y", "zoom", "start", "end", "keep")
+FRAMING_FIELDS = ("pos_x", "pos_y", "zoom", "start", "end", "keep", "speeds")
 
 
 def apply_to(

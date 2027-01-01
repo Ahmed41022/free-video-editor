@@ -11,7 +11,7 @@ from typing import Optional
 from ..core import ConversionError
 from ..fonts import subtitle_font
 from ..i18n import tr
-from ..timing import Segment, clamp_speed, output_duration
+from ..timing import Segment, clamp_speed, output_duration, played_length, rate_of
 from .cues import _srt_time, parse_cues, subtitle_kind
 from .encoding import read_text
 from .model import Subtitles
@@ -30,8 +30,9 @@ class SpanMapper:
         self.reverse = reverse
         self.total = output_duration(segments, self.speed)
         kept = []
-        for a, b in segments:
-            kept.append((a, b))
+        for segment in segments:
+            b = segment[1]
+            kept.append(segment)
             if b is None:  # an open end is the last part
                 break
         self.segments = kept
@@ -39,9 +40,9 @@ class SpanMapper:
         self.ends = [math.inf if b is None else b for _, b in kept]
         self.before: list[float] = []  # how much kept time lies before each segment
         done = 0.0
-        for a, b in kept:
+        for segment in kept:
             self.before.append(done)
-            done += (b - a) if b is not None else 0.0
+            done += played_length(segment) or 0.0
         # Bisection needs the parts in order and apart (which a real edit always has).
         self.ordered = all(self.ends[i] <= self.starts[i + 1]
                            for i in range(len(kept) - 1)) and all(
@@ -61,8 +62,8 @@ class SpanMapper:
             a = self.starts[i]
             high, low = min(end, self.ends[i]), max(start, a)
             if high - low > 1e-6:
-                lo, hi = (self.before[i] + low -
-                          a) / self.speed, (self.before[i] + high - a) / self.speed
+                rate = rate_of(self.segments[i])
+                lo, hi = ((self.before[i] + (t - a) / rate) / self.speed for t in (low, high))
                 if self.reverse and self.total is not None:
                     lo, hi = self.total - hi, self.total - lo
                 pieces.append((lo, hi))

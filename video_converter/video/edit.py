@@ -9,7 +9,7 @@ from ..captions import Logo, Subtitles, TextItem
 from ..i18n import N_
 from ..output import DEFAULT_VIDEO_FORMAT, GIF_FPS, GIF_WIDTH, OUTPUT_FORMATS
 from ..sound import DEFAULT_MUSIC_VOLUME, Sound
-from ..timing import Range, Segment, kept_segments, snap_segments
+from ..timing import PartSpeed, Range, Segment, kept_segments, snap_segments, with_speeds
 
 # Label -> (width, height) aspect ratio; None keeps the video's own shape.
 FORMATS = {
@@ -108,6 +108,8 @@ class VideoEdit:
     end: Optional[float] = None
     keep: list[Range] = field(default_factory=list)  # kept parts of the source; [] = no cuts
     speed: float = 1.0  # 0.25 to 4
+    # parts of the source with a speed of their own, on top of `speed`
+    speeds: list[PartSpeed] = field(default_factory=list)
     reverse: bool = False
     fade_in: float = 0.0  # picture fades, in seconds
     fade_out: float = 0.0
@@ -160,14 +162,15 @@ class VideoEdit:
         """An independent copy. (copy.deepcopy does the same 20 times slower with a few hundred
         cuts, and every step of a slider drag needs several.)"""
         return replace(
-            self, keep=list(self.keep), texts=[replace(text) for text in self.texts],
-            logo=replace(self.logo), subtitles=replace(self.subtitles))
+            self, keep=list(self.keep), speeds=list(self.speeds),
+            texts=[replace(text) for text in self.texts], logo=replace(self.logo),
+            subtitles=replace(self.subtitles))
 
     def segments(self, duration: Optional[float], fps: Optional[float] = None) -> list[Segment]:
         """The parts of a source `duration` seconds long that the export keeps. Given the source's
         `fps`, their edges sit on whole frames (see `snap_segments`)."""
-        return snap_segments(
-            kept_segments(self.keep, self.start, self.end, duration), fps, duration)
+        kept = kept_segments(self.keep, self.start, self.end, duration)
+        return snap_segments(with_speeds(kept, self.speeds), fps, duration)
 
 
 def output_tag(edit: VideoEdit) -> str:
