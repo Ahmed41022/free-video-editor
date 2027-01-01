@@ -75,6 +75,10 @@ class Section(QFrame):
         self.header.setArrowType(self._arrow(expanded))
         self.header.toggled.connect(self._toggle)
         outer.addWidget(self.header)
+        self.heading = QLabel(title)  # instead of the button, when it is always open
+        self.heading.setObjectName("heading")
+        self.heading.hide()
+        outer.addWidget(self.heading)
         self.body = QWidget(self)
         self.grid = QGridLayout(self.body)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -85,12 +89,11 @@ class Section(QFrame):
         self.body.setVisible(expanded)
         self.fixed = False
 
-    def fix(self) -> None:
-        """Always open: the heading is only a heading."""
+    def fix(self, heading: bool) -> None:
+        """Always open: the heading, if there is one, is only a heading."""
+        self.heading.setVisible(heading)
         self.fixed = True
-        self.header.setArrowType(Qt.ArrowType.NoArrow)
-        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.header.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.header.hide()
 
     @staticmethod
     def _arrow(expanded: bool) -> Qt.ArrowType:

@@ -4,18 +4,30 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QPlainTextEdit,
     QTextEdit, QWidget,
 )
 
 from .. import title_bar
+from ..parts import repolish
 
 FRAME_STEP = 1 / 30
 # What the keys do while the whole video is shown: play it, not cut it.
 PLAY_KEYS = (
     Qt.Key.Key_Space, Qt.Key.Key_K, Qt.Key.Key_J, Qt.Key.Key_L, Qt.Key.Key_Left, Qt.Key.Key_Right)
+
+
+def show_ring(button: QAbstractButton, reason: Qt.FocusReason) -> None:
+    """A button only stands out while it has the keyboard if the user got there with the keys."""
+    why = Qt.FocusReason
+    if reason in (why.ActiveWindowFocusReason, why.PopupFocusReason):
+        return  # back from another window or a menu: as it was
+    keys = reason in (why.TabFocusReason, why.BacktabFocusReason, why.ShortcutFocusReason)
+    if bool(button.property("keys")) != keys:
+        button.setProperty("keys", keys)
+        repolish(button)
 
 
 class ShortcutsMixin:
@@ -44,9 +56,22 @@ class ShortcutsMixin:
             return not (isinstance(focus, QAbstractButton) and key == Qt.Key.Key_Space)
         return False
 
+    def _pass_focus_on(self, reason) -> None:
+        """The menu button is the first of the window, so Qt gives it the keyboard whenever
+        nothing else has it, and it then stands out for no reason: the page takes it instead,
+        unless the user came to the button with the keys."""
+        given = (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.OtherFocusReason)
+        if reason in given and not self.closed:
+            page = self.home if self.at_home and self.home is not None else self.view
+            QTimer.singleShot(0, page, page.setFocus)
+
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Show and title_bar.has_bar(obj):
             title_bar.match(obj)
+        elif event.type() == QEvent.Type.FocusIn and isinstance(obj, QAbstractButton):
+            show_ring(obj, event.reason())
+            if obj is self.menu_button:
+                self._pass_focus_on(event.reason())
         if event.type() != QEvent.Type.KeyPress or not self.isActiveWindow() or event.modifiers(
         ) & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
             return super().eventFilter(obj, event)
@@ -75,6 +100,8 @@ class ShortcutsMixin:
         arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down)
         if focus is self.view and key in arrows and self.view.takes_arrows():
             return super().eventFilter(obj, event)
+        if self.recording and key not in (Qt.Key.Key_Space, Qt.Key.Key_K):
+            return True  # only stopping it: a cut would move what is being recorded
         if key == Qt.Key.Key_Delete:
             if focus is self.media_list:
                 self.remove_selected()

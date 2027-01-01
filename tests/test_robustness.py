@@ -948,7 +948,7 @@ class WindowInstanceTests(WindowCase):
     def test_a_restart_that_cannot_start_leaves_this_window_the_running_copy(self):
         from video_converter.ui import language
         with mock.patch.object(language, "restart", return_value=False):
-            with mock.patch("video_converter.ui.main_window.preferences.QMessageBox.warning"):
+            with mock.patch("video_converter.ui.dialogs.tell"):
                 self.window.restart_app()
         self.assertFalse(self.window.closed)
         self.assertTrue(self.instance.listening)

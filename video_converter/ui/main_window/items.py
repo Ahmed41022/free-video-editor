@@ -107,18 +107,24 @@ class FileDelegate(QStyledItemDelegate):
             p.drawRoundedRect(row.adjusted(1, 1, -1, -1), 10, 10)
         line = option.fontMetrics.height()
         if self.files.compact:
-            picture = QRectF(row.left() + 5, row.top() + 5, 56, row.height() - 10)
+            tick = QRectF(row.left() + 8, row.center().y() - 10, 20, 20)
+            picture = QRectF(tick.right() + 8, row.top() + 5, 48, row.height() - 10)
             words = QRectF(
                 picture.right() + 8,
                 row.center().y() - line - 1,
                 row.right() - picture.right() - 14, 2 * line + 2)
             if rtl:
-                picture.moveRight(row.right() - 5)
+                tick.moveRight(row.right() - 8)
+                picture.moveRight(tick.left() - 8)
                 words.moveLeft(row.left() + 6)
         else:
             picture = QRectF(row.left() + 6, row.top() + 6, row.width() - 12, 88)
             words = QRectF(row.left() + 8, picture.bottom() + 5, row.width() - 16, 2 * line + 2)
-        self._picture(p, c, picture, item, selected, rtl)
+            tick = QRectF(picture.left() + 5, picture.top() + 5, 20, 20)
+            if rtl:
+                tick.moveRight(picture.right() - 5)
+        self._picture(p, c, picture, item, rtl)
+        self._tick(p, c, tick, item, selected)
         side = Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft
         flags = side | Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignAbsolute
         first = QRectF(words.left(), words.top(), words.width(), line)
@@ -136,9 +142,7 @@ class FileDelegate(QStyledItemDelegate):
             option.fontMetrics.elidedText(second, Qt.TextElideMode.ElideRight, int(first.width())))
         p.restore()
 
-    def _picture(
-            self, p: QPainter, c: dict, area: QRectF, item: MediaItem, selected: bool,
-            rtl: bool) -> None:
+    def _picture(self, p: QPainter, c: dict, area: QRectF, item: MediaItem, rtl: bool) -> None:
         shape = QPainterPath()
         shape.addRoundedRect(area, 7, 7)
         p.save()
@@ -166,17 +170,25 @@ class FileDelegate(QStyledItemDelegate):
             p.drawRoundedRect(badge, 5, 5)
             p.setPen(QColor("#ffffff"))
             p.drawText(badge, Qt.AlignmentFlag.AlignCenter, item.length_text)
+
+    def _tick(self, p: QPainter, c: dict, dot: QRectF, item: MediaItem, selected: bool) -> None:
+        """Whether the file is chosen, or its place in the one video."""
         number = self.files.number_of(item)
         several = self.files.count() > 1
         if selected or number or several:
-            dot = QRectF(area.left() + 5, area.top() + 5, 20, 20)
-            if rtl:
-                dot.moveRight(area.right() - 5)
-            p.setPen(QPen(QColor(255, 255, 255, 200), 1.5) if not selected else Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c["accent"]) if selected else QColor(0, 0, 0, 120))
+            if selected:  # a ring, or it is lost on a picture of its own color
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(c["window"]))
+                p.drawEllipse(dot.adjusted(-2, -2, 2, 2))
+            alone = self.files.compact  # beside the picture, not on it
+            ring = QColor(c["faint"]) if alone else QColor(255, 255, 255, 200)
+            p.setPen(QPen(ring, 1.5) if not selected else Qt.PenStyle.NoPen)
+            plain = Qt.GlobalColor.transparent if alone else QColor(0, 0, 0, 120)
+            p.setBrush(QColor(c["accent"]) if selected else plain)
             p.drawEllipse(dot)
             if number:  # its place in the one video
-                p.setPen(QColor(c["accent_text"] if selected else "#ffffff"))
+                p.setPen(
+                    QColor(c["accent_text"] if selected else c["text"] if alone else "#ffffff"))
                 p.drawText(dot, Qt.AlignmentFlag.AlignCenter, str(number))
             elif selected:
                 icons.icon("check", c["accent_text"],

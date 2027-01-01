@@ -31,6 +31,7 @@ DARK = {
     "tint_text": "#a9c5ff",
     "danger": "#ff8585",
     "warning": "#f5b840",
+    "trim": "#f5b840",  # the handles at the ends of the timeline
     "success": "#4cc38a",
     "hidden": "#c49bff",  # hidden areas on the timeline
     "video_bg": "#0c0d0f",
@@ -58,6 +59,7 @@ LIGHT = {
     "tint_text": "#1b47a8",
     "danger": "#c62828",
     "warning": "#a86400",
+    "trim": "#e39a12",
     "success": "#177a48",
     "hidden": "#7a3fc4",
     "video_bg": "#17181b",
@@ -106,6 +108,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
     return f"""
         QWidget {{ font-size: 10pt; }}
         QMainWindow {{ background: {c['window']}; }}
+        QDialogButtonBox, QMessageBox {{ button-layout: 3; }}
         QDialog, QMenu, QMessageBox {{ background: {c['panel']}; }}
         QToolTip {{ background: {c['raised']}; color: {c['text']};
                     border: 1px solid {c['border']}; padding: 5px 8px; }}
@@ -125,11 +128,12 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QPushButton:checked {{ background: {c['tint']}; color: {c['tint_text']};
                                border-color: {c['accent']}; }}
         QPushButton:disabled {{ color: {c['faint']}; background: {c['raised']}; }}
-        QPushButton:focus, QToolButton:focus {{ border: 2px solid {c['focus']}; }}
+        QPushButton[keys="true"]:focus, QToolButton[keys="true"]:focus {{
+            border: 2px solid {c['focus']}; }}
         QPushButton#primary {{ background: {c['accent']}; color: {c['accent_text']};
                                font-weight: 600; padding: 6px 18px; }}
         QPushButton#primary:hover {{ background: {c['accent_hover']}; }}
-        QPushButton#primary:focus {{ border-color: {c['focus']}; }}
+        QPushButton#primary[keys="true"]:focus {{ border-color: {c['focus']}; }}
         QPushButton#primary:disabled {{ background: {c['raised']}; color: {c['faint']}; }}
         QPushButton#search {{ background: {c['panel']}; color: {c['muted']}; }}
         QPushButton#search:hover {{ background: {c['hover']}; }}
@@ -137,22 +141,32 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QPushButton#quiet:hover {{ background: {c['hover']}; }}
         QPushButton#danger {{ background: transparent; color: {c['danger']}; }}
         QPushButton#danger:hover {{ background: {c['hover']}; }}
+        QPushButton#dangerFill {{ background: {c['danger']}; color: {c['window']};
+                                  font-weight: 600; padding: 6px 18px; }}
+        QPushButton#dangerFill:hover {{ background: {c['danger']}; }}
+        QPushButton#dangerFill[keys="true"]:focus {{ border-color: {c['focus']}; }}
         QPushButton#danger:disabled {{ color: {c['faint']}; background: transparent; }}
         QPushButton#status {{ background: {c['tint']}; color: {c['tint_text']}; }}
         QPushButton#statusBad {{ background: {c['raised']}; color: {c['danger']};
                                  border-color: {c['danger']}; }}
+        QPushButton#onCard {{ background: {c['hover']}; }}
+        QPushButton#onCard:hover {{ background: {c['pressed']}; }}
         QPushButton#chip {{ padding: 4px 8px; }}
         QPushButton#link {{ background: transparent; color: {c['tint_text']}; padding: 4px 6px; }}
+        QPushButton#link[start="true"] {{ padding: 4px 0; border: none; text-align: left; }}
+        QPushButton#link[start="true"][keys="true"]:focus {{ text-decoration: underline; }}
+        QPushButton#link:checked {{ background: transparent; color: {c['tint_text']};
+                                    border-color: transparent; }}
         QPushButton#link:hover {{ text-decoration: underline; }}
         QPushButton#card, QFrame#card {{ background: {c['raised']}; border-radius: 12px;
                                          padding: 0; text-align: left; }}
         QPushButton#card:checked {{ background: {c['tint']}; border-color: {c['accent']}; }}
-        QPushButton#card:focus {{ border-color: {c['focus']}; }}
+        QPushButton#card[keys="true"]:focus {{ border-color: {c['focus']}; }}
         QPushButton#job {{ background: {c['raised']}; border-radius: 12px; padding: 0; }}
         QPushButton#job:hover, QPushButton#card:hover {{ background: {c['hover']};
                                                          border-color: {c['border']}; }}
         QPushButton#job:pressed {{ background: {c['pressed']}; }}
-        QPushButton#job:focus {{ border-color: {c['focus']}; }}
+        QPushButton#job[keys="true"]:focus {{ border-color: {c['focus']}; }}
         QPushButton#job[over="true"] {{ background: {c['tint']}; border-color: {c['accent']}; }}
 
         QToolButton {{ background: transparent; border: 2px solid transparent; border-radius: 8px;
@@ -166,6 +180,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QToolButton#tool[compact="true"] {{ padding: 2px; }}
         QToolButton#tool:hover {{ color: {c['text']}; }}
         QToolButton#tool:checked {{ color: {c['tint_text']}; }}
+        QToolButton#tool:disabled {{ color: {c['faint']}; background: transparent; }}
         QToolButton#play {{ background: {c['text']}; border-radius: 22px; }}
         QToolButton#play:hover {{ background: {c['muted']}; }}
         QToolButton#play:disabled {{ background: {c['raised']}; }}
@@ -179,7 +194,7 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QFrame#segments QPushButton:hover {{ background: {c['hover']}; }}
         QFrame#segments QPushButton:checked {{ background: {c['tint']}; color: {c['tint_text']};
                                                border-color: {c['accent']}; }}
-        QFrame#segments QPushButton:focus {{ border-color: {c['focus']}; }}
+        QFrame#segments QPushButton[keys="true"]:focus {{ border-color: {c['focus']}; }}
 
         QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox, QComboBox {{
             background: {c['base']}; border: 1px solid {c['border']}; border-radius: 8px;
@@ -208,7 +223,9 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']};
                                         image: url({pictures}/tick.svg); }}
         QCheckBox::indicator:disabled {{ border-color: {c['border']}; }}
-        QCheckBox::indicator:focus {{ border-color: {c['focus']}; }}
+        QCheckBox::indicator:checked:disabled {{ background: {c['pressed']};
+                                                 border-color: {c['pressed']}; }}
+        QCheckBox[keys="true"]::indicator:focus {{ border-color: {c['focus']}; }}
         QCheckBox:disabled {{ color: {c['faint']}; }}
 
         QSlider {{ min-height: 24px; }}
@@ -232,11 +249,15 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
 
         QListView, QTreeView, QTableView {{ background: transparent; border: none;
                                             outline: none; }}
+        QListView#boxed {{ background: {c['base']}; border: 1px solid {c['border']};
+                           border-radius: 8px; padding: 6px; }}
         QListWidget::item {{ border-radius: 8px; padding: 5px; }}
         QListWidget::item:hover {{ background: {c['hover']}; }}
         QListWidget::item:selected {{ background: {c['tint']}; color: {c['text']}; }}
         QHeaderView::section {{ background: {c['panel']}; color: {c['muted']}; border: none;
                                 padding: 6px; }}
+        QTableView#captions::item {{ padding: 0 6px; border-bottom: 1px solid {c['line']}; }}
+        QTableView#captions::item:selected {{ background: {c['tint']}; color: {c['text']}; }}
         QScrollArea {{ background: transparent; border: none; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
         QSplitter::handle {{ background: {c['line']}; }}
@@ -249,15 +270,21 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QLabel {{ background: transparent; }}
         QLabel#muted {{ color: {c['muted']}; }}
         QLabel#heading {{ font-weight: 600; }}
+        QLabel#recording {{ color: {c['muted']}; }}
+        QLabel#recording[on="true"] {{ color: {c['text']}; font-size: 12pt; font-weight: 600; }}
         QLabel#panelTitle {{ font-size: 12pt; font-weight: 600; }}
         QLabel#windowTitle {{ font-size: 16pt; font-weight: 600; }}
         QLabel#homeTitle {{ font-size: 18pt; font-weight: 600; }}
         QLabel#homeTitle[look="tall"] {{ font-size: 22pt; }}
         QLabel#homeTitle[look="low"] {{ font-size: 14pt; }}
         QLabel#jobTitle {{ font-size: 11pt; font-weight: 600; }}
+        QLabel#nothingTitle {{ color: {DARK['text']}; font-size: 14pt; font-weight: 600; }}
+        QLabel#nothingLine {{ color: {DARK['muted']}; }}
         QLabel#onTint {{ color: {c['tint_text']}; font-weight: 600; }}
         QLabel#cardTitle {{ font-weight: 600; }}
         QLabel#cardPicture {{ background: {c['video_bg']}; border-radius: 10px; }}
+        QLabel#warning {{ color: {c['warning']}; }}
+        QLabel#key {{ background: {c['raised']}; border-radius: 5px; padding: 2px 7px; }}
         QLabel#error {{ color: {c['danger']}; }}
         QLabel#notice {{ background: {c['tint']}; color: {c['tint_text']}; border-radius: 8px;
                          padding: 7px 10px; }}
@@ -266,10 +293,17 @@ def style_sheet(c: dict[str, str], pictures: str) -> str:
         QFrame#toast QLabel {{ color: {c['window']}; }}
         QFrame#toast QPushButton {{ background: transparent; color: {c['toast_link']};
                                     font-weight: 600; padding: 2px 8px; }}
+        QFrame#panelHead {{ background: {c['panel']}; border: none;
+                            border-bottom: 1px solid {c['panel']}; }}
+        QFrame#panelHead[scrolled="true"] {{ border-bottom-color: {c['line']}; }}
         QFrame#panel, QWidget#panel {{ background: {c['panel']}; }}
         QFrame#section {{ background: transparent; border: none; }}
         QFrame#floating {{ background: {c['panel']}; border: 1px solid {c['border']};
                            border-radius: 14px; }}
+        QFrame#jobRow {{ background: transparent; border: none;
+                         border-top: 1px solid {c['line']}; }}
+        QProgressBar#thin {{ border-radius: 1px; height: 3px; }}
+        QProgressBar#thin::chunk {{ border-radius: 1px; }}
         QFrame#drop {{ background: {c['panel']}; border: 2px dashed {c['border']};
                        border-radius: 20px; }}
         QFrame#drop[over="true"] {{ border-color: {c['accent']}; background: {c['tint']}; }}

@@ -32,8 +32,10 @@ try:
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (
         QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFontComboBox, QGroupBox,
-        QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QToolBar, QWidget,
+        QLabel, QLineEdit, QMenu, QPlainTextEdit, QProgressBar, QPushButton, QToolBar, QWidget,
     )
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -855,16 +857,18 @@ class ArabicInterfaceTests(WindowCase):
         boxes = [crash_box("ValueError: bad")]
         job = Job(self.video, ClipSettings())
         job.state, job.error = JobState.FAILED, "ffmpeg said no\nlast line"
-        boxes.append(details_box(job))
-        with mock.patch.object(QMessageBox, "question",
-                               return_value=QMessageBox.StandardButton.No) as question, \
-                mock.patch.object(QMessageBox, "about") as about:
+        details = details_box(job)
+        self.addCleanup(details.deleteLater)
+        with mock.patch.object(dialogs, "question", return_value=False) as question, \
+                mock.patch.object(dialogs, "about"):
             window.report_problem()
             window.show_about()
             window._confirm_heavy([Job(self.video, ClipSettings(), info=window.current.info)])
-        texts = [
-            str(a) for call in (*question.call_args_list, *about.call_args_list)
-            for a in call.args[1:]
+        texts = [str(a) for call in question.call_args_list for a in call.args[1:]]
+        texts += [
+            details.title.text(),
+            details.intro.text(),
+            details.details.toPlainText(), *(b.text() for b in details.findChildren(QPushButton))
         ]
         for box in boxes:
             texts += [
@@ -1231,29 +1235,20 @@ class LanguageSettingTests(WindowCase):
 
     def test_the_restart_message_says_what_happens(self):
         window = self.new_window("en", load=False)
-        seen = []
-
-        def answer(box):
-            seen.extend([box.text(), box.informativeText(), *(b.text() for b in box.buttons())])
-            next(b for b in box.buttons() if b.text() == "Restart now").click()
-            return 0
-
-        with mock.patch.object(QMessageBox, "exec", new=answer):
-            self.assertTrue(window._ask_restart())
-        self.assertIn("The new language is used the next time the app starts.", seen)
-        self.assertIn("Later", seen)
-        self.assertTrue(any("saved first" in text for text in seen))
-
-        with mock.patch.object(QMessageBox, "exec", new=lambda box: 0):
-            self.assertFalse(window._ask_restart())
-
+        for answer in (True, False):
+            with mock.patch.object(dialogs, "question", return_value=answer) as asked:
+                self.assertEqual(window._ask_restart(), answer)
+        words = asked.call_args.args[1:]
+        self.assertIn("Restart now", words)
+        self.assertIn("Later", words)
+        self.assertTrue(any("the next time the app starts" in text for text in words))
+        self.assertTrue(any("saved first" in text for text in words))
         use_language(self, "ar")
-        arabic = []
-        with mock.patch.object(QMessageBox, "exec", new=lambda box: arabic.extend([box.text(
-        ), box.informativeText(), *(b.text() for b in box.buttons())]) or 0):
+        with mock.patch.object(dialogs, "question", return_value=False) as asked:
             window._ask_restart()
-        self.assertEqual([t for t in arabic if english_words(t)], [])
-        self.assertIn("إعادة التشغيل الآن", arabic)
+        words = asked.call_args.args[1:]
+        self.assertEqual([t for t in words if english_words(t)], [])
+        self.assertIn("إعادة التشغيل الآن", words)
 
     def test_restarting_reopens_the_files(self):
         from video_converter.ui import language
@@ -1272,8 +1267,7 @@ class LanguageSettingTests(WindowCase):
         with mock.patch.object(language, "restart") as restart, \
                 mock.patch.object(type(window.queue), "busy", new_callable=mock.PropertyMock,
                                   return_value=True), \
-                mock.patch.object(QMessageBox, "question",
-                                  return_value=QMessageBox.StandardButton.No):
+                mock.patch.object(dialogs, "question", return_value=False):
             window.restart_app()  # exports are running and the user chose to wait
         restart.assert_not_called()
 

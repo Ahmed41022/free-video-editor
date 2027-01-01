@@ -19,8 +19,11 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia*=false")
 
 try:
     import shiboken6
-    from PySide6.QtCore import QEvent, QSettings
-    from PySide6.QtWidgets import QApplication, QDialog
+    from PySide6.QtCore import QEvent, QSettings, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -112,24 +115,20 @@ class DialogTests(unittest.TestCase):
     def test_each_level_shows_its_download_size_and_whether_it_is_there_already(self):
         dialog = self.make()
         texts = {key: dialog.model_box.itemText(i) for i, key in enumerate(sm.MODELS)}
-        self.assertEqual(texts["fast"], f"Fast ({self.model.size_text}, needs a download)")
+        self.assertEqual(texts["fast"], f"Fast · {self.model.size_text}")
         self.assertIn("141 MB", texts["balanced"])
         self.assertIn("464 MB", texts["accurate"])
-        self.assertIn("needs a download", texts["accurate"])
         self.put_model()
         again = self.make()
-        self.assertEqual(again.model_box.itemText(0), f"Fast ({self.model.size_text}, downloaded)")
         again.model_box.setCurrentIndex(0)
-        self.assertIn("Already downloaded", again.model_note.text())
+        self.assertIn("On this PC", again.model_note.text())
         again.model_box.setCurrentIndex(1)
-        self.assertIn("one-time download of 141 MB", again.model_note.text())
+        self.assertIn("Downloads 141 MB once", again.model_note.text())
 
-    def test_the_help_text_says_it_runs_offline_after_a_one_time_download(self):
-        text = " ".join(
-            label.text() for label in self.make().findChildren(type(self.make().status)))
-        self.assertIn("entirely on this PC", text)
-        self.assertIn("once", text)
-        self.assertIn("no internet is needed", text)
+    def test_the_help_text_says_it_all_stays_on_this_pc_and_what_is_downloaded(self):
+        dialog = self.make()
+        self.assertIn("Nothing leaves this PC", dialog.intro.text())
+        self.assertIn("once", dialog.model_note.text())
 
     def test_start_hands_the_choices_to_the_job_and_accepts_with_the_cues(self):
         dialog = self.make(start=2.0, end=9.0)
@@ -408,8 +407,7 @@ class EditorTests(unittest.TestCase):
 
     def test_delete_removes_the_selected_captions(self):
         self.table.selectRow(1)
-        self.assertTrue(self.editor.delete_button.isEnabled())
-        self.editor.delete_button.click()
+        self.editor.delete_selected()
         self.assertEqual(self.table.rowCount(), 2)
         self.assertEqual(
             [self.table.item(r, 2).text() for r in range(2)], ["Hello there", "مرحبا"])
@@ -428,10 +426,74 @@ class EditorTests(unittest.TestCase):
         self.table.selectAll()
         self.editor.delete_selected()
         self.assertEqual(self.table.rowCount(), 0)
-        self.assertFalse(self.editor.delete_button.isEnabled())
+        self.editor.delete_selected()  # nothing is chosen now: nothing happens
+        self.assertEqual(self.table.rowCount(), 0)
 
-    def test_delete_is_off_with_nothing_selected(self):
-        self.assertFalse(self.editor.delete_button.isEnabled())
+    def test_a_row_can_be_played_and_deleted_with_its_own_pictures(self):
+        from video_converter.ui.captions_editor import DELETE_COLUMN, PLAY_COLUMN
+
+        played = []
+        self.editor.playRequested.connect(played.append)
+        self.table.cellClicked.emit(1, PLAY_COLUMN)
+        self.assertEqual([cue.text for cue in played], ["Second\nline"])
+        self.table.cellClicked.emit(0, DELETE_COLUMN)
+        self.assertEqual([cue.text for cue in self.editor.cues], ["Second\nline", "مرحبا"])
+        self.assertEqual(self.table.rowCount(), 2)
+
+    def test_one_click_types_and_enter_goes_on_to_the_next_caption(self):
+        self.editor.show()
+        self.table.setCurrentCell(0, 2)  # (what a real click does too)
+        self.table.cellClicked.emit(0, 2)
+        box = self.table.findChild(QPlainTextEdit)
+        self.assertIsNotNone(box)
+        box.setPlainText("Hello again")
+        QTest.keyClick(box, Qt.Key.Key_Return)
+        pump(0.2)
+        self.assertEqual(self.editor.cues[0].text, "Hello again")
+        self.assertEqual(self.table.currentRow(), 1)
+        self.assertEqual(self.table.state(), self.table.State.EditingState)
+        self.editor.accept()  # (closing it would ask about the change)
+
+    def test_a_click_never_chooses_all_the_words(self):
+        self.editor.show()
+        pump(0.1)
+        where = self.table.visualItemRect(self.table.item(0, 2)).center()
+        QTest.mouseClick(self.table.viewport(), Qt.MouseButton.LeftButton, pos=where)
+        box = self.table.findChild(QPlainTextEdit)
+        self.assertFalse(box.textCursor().hasSelection())
+        QTest.keyClicks(box, "a")
+        self.assertEqual(len(box.toPlainText()), len("Hello there") + 1)
+        QTest.keyClick(box, Qt.Key.Key_Return)
+        self.editor.accept()
+
+    def add_to(self, position, row=None):
+        from video_converter.ui.captions_editor import CaptionsEditor
+
+        editor = CaptionsEditor(CUES, duration=8.0, position=lambda: position)
+        self.addCleanup(free, editor)
+        self.addCleanup(editor.accept)
+        if row is not None:
+            editor.table.setCurrentCell(row, 2)
+        editor.add_button.click()
+        return editor
+
+    def test_a_caption_can_be_added_at_the_playhead(self):
+        self.assertTrue(self.editor.add_button.isHidden())  # it doesn't know the playhead
+        editor = self.add_to(2.6)
+        new = editor.cues[1]
+        self.assertEqual((new.start, new.end, new.text), (2.6, 3.0, ""))
+        self.assertEqual(editor.table.currentRow(), 1)
+
+    def test_a_caption_is_added_after_the_chosen_one_and_never_on_another(self):
+        editor = self.add_to(0.0, row=1)
+        self.assertEqual(editor.add_button.text(), "Add a caption after this one")
+        self.assertEqual([(c.start, c.end) for c in editor.cues][1:3], [(3.0, 4.0), (4.0, 5.0)])
+        for position in (1.5, 2.9):  # inside a caption, or just before the next one
+            editor = self.add_to(position)
+            self.assertEqual(len(editor.cues), 3)
+            self.assertIn("no room", editor.message.text())
+        editor = self.add_to(0.0, row=2)
+        self.assertEqual((editor.cues[3].start, editor.cues[3].end), (6.0, 8.0))
 
     def test_saving_sorts_by_time_and_drops_captions_with_no_words(self):
         self.table.item(0, 0).setText("0:10")
@@ -537,8 +599,8 @@ class PanelTests(unittest.TestCase):
         self.panel.edit_captions_button.click()
         self.assertEqual(self.asked, ["auto", "edit"])
 
-    def test_the_help_under_the_button_mentions_the_one_time_download(self):
-        self.assertIn("one-time download", self.panel.auto_hint.text())
+    def test_the_help_under_the_button_says_where_it_happens(self):
+        self.assertIn("on this PC", self.panel.auto_hint.text())
 
     def test_edit_captions_is_hidden_without_a_subtitle_file(self):
         self.show()
@@ -643,7 +705,7 @@ class MainWindowTests(unittest.TestCase):
         class Editor:
             DialogCode = QDialog.DialogCode
 
-            def __init__(self, original, parent):
+            def __init__(self, original, parent, position=None):
                 self.cues = cues
                 self.cueChosen = self.playRequested = mock.Mock()
 
@@ -732,7 +794,7 @@ class MainWindowTests(unittest.TestCase):
         with patch, mock.patch.object(self.main_window, "save_captions",
                                       side_effect=ConversionError("Couldn't save the captions: "
                                                                   "disk full")), \
-                mock.patch.object(self.main_window.QMessageBox, "warning") as warning:
+                mock.patch.object(dialogs, "tell") as warning:
             self.window.make_captions()
         warning.assert_called_once()
         self.assertIn("disk full", warning.call_args.args[2])
@@ -781,7 +843,7 @@ class MainWindowTests(unittest.TestCase):
         class Editor:
             DialogCode = QDialog.DialogCode
 
-            def __init__(self, cues, parent):
+            def __init__(self, cues, parent, position=None):
                 opened.append(cues)
                 self.cues = cues
                 self.cueChosen = self.playRequested = mock.Mock()
@@ -867,7 +929,7 @@ class MainWindowTests(unittest.TestCase):
         class Editor:
             DialogCode = QDialog.DialogCode
 
-            def __init__(self, cues, parent):
+            def __init__(self, cues, parent, position=None):
                 opened.append([Cue(c.start, c.end, c.text) for c in cues])
                 self.cues = change([Cue(c.start, c.end, c.text) for c in cues])
                 self.cueChosen = self.playRequested = mock.Mock()
@@ -951,7 +1013,7 @@ class MainWindowTests(unittest.TestCase):
         patch, _ = self.fake_dialog()
         with patch, mock.patch.object(self.main_window, "save_captions", save), \
                 mock.patch.object(ac, "fallback_folders", return_value=[elsewhere]), \
-                mock.patch.object(self.main_window.QMessageBox, "warning") as warning:
+                mock.patch.object(dialogs, "tell") as warning:
             self.window.make_captions()
         warning.assert_not_called()
         saved = elsewhere / "clip.srt"

@@ -106,10 +106,7 @@ class WholeMixin:
         self.edit_row.setEnabled(clip)
         self.compare_button.setEnabled(clip and self.current is not None)
         self.whole_button.setChecked(self.whole)
-        for key, button in self.tool_buttons.items():
-            button.setEnabled(clip or key == "sound")
-        if not clip and self.tool not in ("", "sound"):
-            self.show_tool("")
+        self._sync_tools()
         self._selection_changed()
         self._show_recording_state()
 
@@ -259,7 +256,8 @@ class WholeMixin:
         """The ways `item` can follow the clip before it."""
         menu = menu or QMenu(self)
         edit = item.settings.edit
-        menu.addSection(tr("How {name} starts", name=isolate(item.path.stem)))
+        heading = menu.addAction(tr("How {name} starts", name=isolate(item.path.stem)))
+        heading.setEnabled(False)
         for key, (name, _) in TRANSITIONS.items():
             act = menu.addAction(tr(name), lambda key=key: self.set_transition(item, key))
             act.setCheckable(True)
@@ -268,7 +266,7 @@ class WholeMixin:
             menu.addSeparator()
             for seconds in (0.5, 1.0, 2.0):
                 act = menu.addAction(
-                    tr("{n:g} seconds", n=seconds),
+                    tr("1 second") if seconds == 1 else tr("{n:g} seconds", n=seconds),
                     lambda seconds=seconds: self.set_transition(item, edit.transition, seconds))
                 act.setCheckable(True)
                 act.setChecked(edit.transition_seconds == seconds)

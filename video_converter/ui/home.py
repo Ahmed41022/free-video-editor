@@ -47,9 +47,9 @@ class Look:
 
 
 LOOKS = {
-    "large": Look(48, 24, (128, 168), (320, 420), 128, 160, 6, 16, 32, 36),
-    "medium": Look(32, 20, (104, 140), (240, 340), 84, 96, 6, 12, 24, 28),
-    "small": Look(24, 12, (72, 88), (190, 300), 0, 0, 3, 12, 14, 16),
+    "large": Look(48, 24, (128, 168), (260, 320), 128, 160, 6, 16, 32, 36),
+    "medium": Look(32, 20, (104, 140), (220, 280), 84, 96, 6, 12, 24, 28),
+    "small": Look(24, 12, (72, 88), (190, 260), 0, 0, 3, 12, 14, 16),
 }
 
 
@@ -149,10 +149,10 @@ class Picture(QWidget):
         shape.addRoundedRect(QRectF(self.rect()), 8, 8)
         pixmap, scale = self.pixmap(), self.devicePixelRatioF()
         if pixmap.isNull():
-            painter.fillPath(shape, QColor(theme.colors()["video_bg"]))
+            painter.fillPath(shape, QColor(theme.colors()["panel"]))
             place = QRect(0, 0, 40, 40)
             place.moveCenter(self.rect().center())
-            icons.icon("film", theme.DARK["faint"], 40).paint(painter, place)
+            icons.icon("film", theme.colors()["faint"], 40).paint(painter, place)
             return
         # The shape is painted with the picture, so that its corners are smooth.
         if QSize(pixmap.size()) != self._made_for[0] * scale:
@@ -428,12 +428,19 @@ class HomePage(QScrollArea):
         self._page.addWidget(self.project_grid)
         self.show_button = QPushButton(tr("Show my recent work"))
         self.show_button.setObjectName("link")
+        self.show_button.setProperty("start", True)
         self.show_button.clicked.connect(lambda: self.showProjectsRequested.emit(True))
         self.show_button.hide()
+        self.show_button.setContentsMargins(0, 0, 0, 0)
+        self._above_show = QWidget()
+        self._above_show.setFixedHeight(24)
+        self._above_show.hide()
+        self._page.addWidget(self._above_show)
         self._page.addWidget(self.show_button, 0, Qt.AlignmentFlag.AlignLeft)
         self._page.addStretch(1)
 
         self.projects_shown = True
+        self._dragged = (False, "")  # files over the window, over which job
         self.everything = False  # all of the recent work, not only the newest
         self.project_cards: list[ProjectCard] = []
         self._card_width, self._over = 220, 0
@@ -499,9 +506,11 @@ class HomePage(QScrollArea):
         self.drop.set_over(on and not job)
         for key, tile in self.job_buttons.items():
             tile.set_over(on and key == job)
-        title = tr("Let go to add them") if on else tr("Drop your videos here")
+        title = tr("Let go to add them") if on and not job else tr("Drop your videos here")
         if self.drop.title.plain != title:
             self.drop.title.set_plain(title)
+        if (on, job) != self._dragged:
+            self._dragged = (on, job)
             self.jobs_note.set_plain(
                 tr("Or drop them on a job to start it."
                    ) if on else tr("Choose one, then your files."))
@@ -556,6 +565,7 @@ class HomePage(QScrollArea):
         self.projects_shown = shown
         self.project_grid.setVisible(shown)
         self.show_button.setVisible(not shown)
+        self._above_show.setVisible(not shown)
         self._above_recent.setVisible(shown)
         if not shown:
             self.projects_header.hide()
@@ -570,7 +580,8 @@ class HomePage(QScrollArea):
             projects = []  # no card, and so no picture, is made while they are hidden
         self._known = list(projects)
         self.projects_header.setVisible(bool(projects))
-        self.all_button.setVisible(len(projects) > NEWEST and not self.everything)
+        self.all_button.setVisible(len(projects) > NEWEST)
+        self.all_button.setText(tr("Show fewer") if self.everything else tr("See all"))
         self._projects = self._known if self.everything else self._known[:NEWEST]
         self._projects = list(self._projects)
         self._arrange()
@@ -579,7 +590,8 @@ class HomePage(QScrollArea):
         self._timer.start()
 
     def show_all(self) -> None:
-        self.everything = True
+        """All of the recent work, or only the newest again."""
+        self.everything = not self.everything
         self.set_projects(self._known)
 
     def _make_batch(self) -> None:

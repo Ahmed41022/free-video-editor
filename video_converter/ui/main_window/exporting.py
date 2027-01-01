@@ -9,13 +9,14 @@ from typing import Optional
 
 from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 
 from ...core import ConversionError
 from ...i18n import isolate, ntr, tr
 from ...jobs import Job, JobState
 from ...stills import IMAGE_EXTENSIONS, save_frame
 from ...video import REVERSE_WARN_BYTES, format_memory
+from .. import dialogs
 from ..queue_panel import show_in_folder
 
 
@@ -30,7 +31,7 @@ class ExportingMixin:
             tr("Next to each original file"), lambda: self._set_output_folder(None))
         reset.setEnabled(self.output_dir is not None)
         # Under the button that was pressed, by mouse or keyboard.
-        button = button or (QApplication.focusWidget() if parent else self.inspector.change_button)
+        button = button or QApplication.focusWidget()
         menu.exec(
             button.mapToGlobal(QPoint(0, button.height())) if button is not None else QCursor.pos(
             ))
@@ -50,7 +51,6 @@ class ExportingMixin:
     def _show_output_folder(self) -> None:
         text = isolate(str(
             self.output_dir)) if self.output_dir else tr("Next to each original file")
-        self.inspector.set_output_folder(text)
         for label in self._folder_labels:
             label.setText(text)
         if self.export_window is not None:
@@ -74,12 +74,10 @@ class ExportingMixin:
             text = tr(
                 "These exports play clips backwards, which needs a lot of memory:"
             ) + f"\n\n{lines}{more}"
-        answer = QMessageBox.question(
+        return dialogs.question(
             self, tr("This needs a lot of memory"), text + "\n\n" +
-            tr("If your PC has less, the export can fail or make everything slow. Export anyway?"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
+            tr("If your PC has less, the export can fail or make everything slow."),
+            tr("Export anyway"))
 
     def _queue_jobs(self, jobs: list[Job]) -> list[Job]:
         """Add `jobs` to the export queue, after checking with the user about the ones that need

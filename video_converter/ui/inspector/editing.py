@@ -8,9 +8,9 @@ from typing import Callable
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QSlider, QWidget
 
 from ...core import AUDIO_EXTENSIONS, format_time, parse_time
-from ...i18n import join_parts, tr
+from ...i18n import tr
 from ...project import OUTPUT_VIDEO, ClipSettings
-from ...timing import output_duration, removed_parts
+from ...timing import output_duration
 from ...video import ADJUSTMENTS
 from .widgets import _db_text, _short_name
 
@@ -44,10 +44,6 @@ class EditingMixin:
     @staticmethod
     def _clear_trim(s: ClipSettings) -> None:
         s.edit.start = s.edit.end = None
-
-    @staticmethod
-    def _clear_cuts(s: ClipSettings) -> None:
-        s.edit.keep = []
 
     def _show_sound(self, settings: ClipSettings) -> None:
         edit = settings.edit
@@ -103,20 +99,6 @@ class EditingMixin:
                     total=format_time(self.duration)))
         else:
             self.trim_info.setText("")
-        gaps = removed_parts(edit.keep, self.duration)
-        if gaps:
-            # Each range is isolated, so "0:10.0–0:12.0" keeps its order inside an Arabic sentence.
-            shown = join_parts(
-                [f"{format_time(a)}–{format_time(b)}" for a, b in gaps[:4]], tr(", "))
-            more = " " + tr("and {n} more", n=len(gaps) - 4) if len(gaps) > 4 else ""
-            self.cut_info.setText(tr("Cut out: {parts}{more}", parts=shown, more=more))
-        elif edit.keep:
-            self.cut_info.setText(
-                tr("Split. Put the playhead on a part and click Remove part to cut it out."))
-        else:
-            self.cut_info.setText(
-                tr("Split at the playhead, then remove the parts you don't want."))
-        self.restore_button.setEnabled(bool(edit.keep))
 
     def _trim_typed(self, which: str) -> None:
         if self._updating or self.settings is None:

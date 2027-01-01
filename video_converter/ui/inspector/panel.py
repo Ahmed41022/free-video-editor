@@ -7,11 +7,11 @@ from typing import Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ...core import QUALITY_PRESETS
-from ...i18n import N_, is_rtl, tr
+from ...i18n import N_, is_rtl, isolate, tr
 from ...output import (
     GIF_FPS_CHOICES, GIF_WIDTH_CHOICES, OUTPUT_FORMATS, TARGET_PRESETS, TARGET_RANGE,
 )
@@ -27,7 +27,8 @@ from .choices import (
 from .editing import EditingMixin
 from .extras import HidePanel, SpeedPanel, TracksPanel, VoicePanel
 from .showing import ShowingMixin
-from ..parts import Flow, Note, icon_button, segments
+from ..slider import Slider
+from ..parts import Flow, Note, SpinBox, icon_button, repolish, segments
 from .widgets import Section, WheelGuard, _db_text
 
 # The tools that open a panel, and its heading.
@@ -39,14 +40,13 @@ TOOL_TITLES = {
     "speed": N_("Speed"),
 }
 
+HEAD_HEIGHT = 48
+
 
 class Inspector(ShowingMixin, EditingMixin, QScrollArea):
     # new settings, undo label, whether the edit is complete (False while dragging a slider)
     settingsEdited = Signal(object, str, bool)
     playheadRequested = Signal(str)  # "start" or "end": use the current playhead time
-    cutRequested = Signal(str)  # "split" or "remove": at the current playhead
-    removeSilencesRequested = Signal()
-    outputFolderRequested = Signal()
     closeRequested = Signal()  # put the open tool away
     textSelected = Signal(int)  # the selected text's index (-1: none), to show it on the preview
     textTimeRequested = Signal(
@@ -61,6 +61,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.setMinimumWidth(350)
         self.settings: Optional[ClipSettings] = None
         self.duration: Optional[float] = None
+        self.window_tool = ""  # the tool open in the window ("shape" has a bar, not a page)
         self._updating = False
         self._dragging = False
         self.mixed: set[str] = set()  # fields in which the selected files differ
@@ -72,17 +73,22 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         content = QWidget()
         self.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(14, 12, 8, 16)
+        layout.setContentsMargins(14, 8, 8, 16)
         layout.setSpacing(12)
 
-        head = QHBoxLayout()
+        # The name of the tool stays in place while what is below it scrolls.
+        self.head = QFrame(self)
+        self.head.setObjectName("panelHead")
+        self.setViewportMargins(0, HEAD_HEIGHT, 0, 0)
+        self.verticalScrollBar().valueChanged.connect(self._head_line)
+        head = QHBoxLayout(self.head)
+        head.setContentsMargins(14, 0, 8, 0)
         self.title = QLabel()
         self.title.setObjectName("panelTitle")
         self.close_button = icon_button("close", tr("Close"))
         self.close_button.clicked.connect(self.closeRequested)
         head.addWidget(self.title, 1)
         head.addWidget(self.close_button)
-        layout.addLayout(head)
         self.empty = Note(tr("Select a video to edit its settings."))
         self.empty.setObjectName("muted")
         self.empty.setWordWrap(True)
@@ -136,7 +142,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.fit_box.setToolTip(tr("How the picture fills the shape"))
         bar.addWidget(self.fit_box)
 
-        self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.zoom_slider = Slider(100)
         self.zoom_slider.setRange(100, 300)
         self.zoom_slider.setFixedWidth(110)
         self.zoom_slider.setAccessibleName(tr("Zoom"))
@@ -184,13 +190,15 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
 
         # Adjust
         self.adjust_section = Section(tr("Adjust"))
-        self.adjust_sliders: dict[str, tuple[QSlider, QLabel]] = {}
+        self.adjust_sliders: dict[str, tuple[Slider, QLabel]] = {}
         for row, name in enumerate(ADJUSTMENTS):
-            low, high, _ = ADJUSTMENTS[name]
-            slider = QSlider(Qt.Orientation.Horizontal)
+            low, high, neutral = ADJUSTMENTS[name]
+            slider = Slider(round(neutral * 100))
             slider.setRange(round(low * 100), round(high * 100))
             value_label = QLabel()
-            value_label.setMinimumWidth(36)
+            value_label.setFixedWidth(44)
+            value_label.setAlignment(
+                Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter)
             slider.valueChanged.connect(
                 lambda v, name=name, slider=slider: self._edit(
                     lambda s: setattr(s.edit, name, v / 100), tr(ADJUST_LABELS[name]),
@@ -258,7 +266,8 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.start_edit = QLineEdit()
         self.end_edit = QLineEdit()
         for edit, which in ((self.start_edit, "start"), (self.end_edit, "end")):
-            edit.setPlaceholderText(tr("Beginning") if which == "start" else tr("End"))
+            edit.setPlaceholderText(
+                tr("From the beginning") if which == "start" else tr("To the end"))
             edit.editingFinished.connect(lambda which=which: self._trim_typed(which))
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
@@ -275,45 +284,21 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.trim_info = Note()
         self.trim_info.setObjectName("muted")
         self.trim_section.grid.addWidget(self.trim_info, 2, 1)
-        clear = QPushButton(tr("Clear the trim"))
+        clear = self.clear_button = QPushButton(tr("Bring back the start and end"))
+        clear.setObjectName("link")
+        clear.setProperty("start", True)
+        clear.setAutoDefault(False)
         clear.clicked.connect(lambda: self._edit(self._clear_trim, tr("Clear trim")))
-        self.trim_section.grid.addWidget(clear, 3, 1)
+        self.trim_section.grid.addWidget(clear, 3, 1, Qt.AlignmentFlag.AlignLeft)
         self.trim_error = Note()
         self.trim_error.setObjectName("error")
         self.trim_error.setWordWrap(True)
         self.trim_error.hide()
         self.trim_section.grid.addWidget(self.trim_error, 4, 0, 1, 2)
 
-        cut_row = QHBoxLayout()
-        cut_row.setContentsMargins(0, 0, 0, 0)
-        self.split_button = QPushButton(tr("Split"))
-        self.split_button.setToolTip(tr("Split the video at the playhead (S)"))
-        self.split_button.clicked.connect(lambda: self.cutRequested.emit("split"))
-        self.remove_part_button = QPushButton(tr("Remove part"))
-        self.remove_part_button.setToolTip(
-            tr("Cut out the part under the playhead, between two splits (X)"))
-        self.remove_part_button.clicked.connect(lambda: self.cutRequested.emit("remove"))
-        cut_row.addWidget(self.split_button)
-        cut_row.addWidget(self.remove_part_button)
-        cut_holder = QWidget()
-        cut_holder.setLayout(cut_row)
-        self.trim_section.row(tr("Cut"), cut_holder, 5)
-        self.cut_info = Note()
-        self.cut_info.setObjectName("muted")
-        self.cut_info.setWordWrap(True)
-        self.trim_section.grid.addWidget(self.cut_info, 6, 1)
-        self.restore_button = QPushButton(tr("Put back the cut parts"))
-        self.restore_button.clicked.connect(
-            lambda: self._edit(self._clear_cuts, tr("Restore cuts")))
-        self.trim_section.grid.addWidget(self.restore_button, 7, 1)
-        self.silence_button = QPushButton(tr("Remove silences…"))
-        self.silence_button.clicked.connect(self.removeSilencesRequested.emit)
-        self.trim_section.grid.addWidget(self.silence_button, 8, 1)
-        self.set_has_sound(True)
-
         # Speed
         self.speed_section = Section(tr("Speed"))
-        self.speed_box = QDoubleSpinBox()
+        self.speed_box = SpinBox()
         self.speed_box.setRange(SPEED_MIN, SPEED_MAX)
         self.speed_box.setSingleStep(0.25)
         self.speed_box.setDecimals(2)
@@ -326,13 +311,18 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 lambda s: setattr(s.edit, "speed", round(value, 2)), tr("Speed")))
         speed_row = QHBoxLayout()
         speed_row.setContentsMargins(0, 0, 0, 0)
-        speed_row.addWidget(self.speed_box, 1)
-        for value in (0.5, 1.0, 2.0):
-            chip = QPushButton(f"{value:g}×")
+        self.speed_box.setFixedWidth(96)
+        speed_row.addWidget(self.speed_box)
+        self.speed_chips: dict[float, QPushButton] = {}
+        for value in (0.5, 1.0, 1.5, 2.0):
+            chip = QPushButton(isolate(f"{value:g}×"))
             chip.setObjectName("chip")
+            chip.setCheckable(True)
+            self.speed_chips[value] = chip
             chip.setMinimumWidth(36)  # a real minimum: the style's 75 px would not fit the panel
-            chip.clicked.connect(lambda _=False, value=value: self.speed_box.setValue(value))
+            chip.clicked.connect(lambda _=False, value=value: self._choose_speed(value))
             speed_row.addWidget(chip)
+        self.speed_box.valueChanged.connect(self.show_speed_chip)
         speed_holder = QWidget()
         speed_holder.setLayout(speed_row)
         self.speed_section.row(tr("Speed"), speed_holder, 0)
@@ -349,17 +339,17 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.speed_section.grid.addWidget(self.reverse_warning, 2, 1)
 
         # Fades
-        self.fade_section = Section(tr("Fades"))
+        self.fade_section, self.sound_fade_section = Section(tr("Fades")), Section(tr("Fades"))
         self.fade_boxes: dict[str, QDoubleSpinBox] = {}
         self.fade_rows: dict[str, tuple[QLabel, QWidget]] = {}
         rows = (
             (N_("Picture"), "fade_in", "fade_out"),
             (N_("Sound"), "audio_fade_in", "audio_fade_out"))
-        for row_index, (label, fade_in, fade_out) in enumerate(rows):
+        for label, fade_in, fade_out in rows:
             line = QHBoxLayout()
             line.setContentsMargins(0, 0, 0, 0)
             for name, word in ((fade_in, "in"), (fade_out, "out")):
-                box = QDoubleSpinBox()
+                box = SpinBox()
                 box.setRange(0.0, FADE_MAX)
                 box.setSingleStep(0.5)
                 box.setDecimals(1)
@@ -373,16 +363,17 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 box.valueChanged.connect(
                     lambda value, name=name: self._edit(
                         lambda s: setattr(s.edit, name, round(value, 1)), tr("Fade")))
-                caption = QLabel(tr("In") if word == "in" else tr("Out"))
-                caption.setObjectName("muted")
-                line.addWidget(caption)
+                if word == "out":
+                    caption = QLabel(tr("Out"))
+                    caption.setObjectName("muted")
+                    line.addWidget(caption)
                 line.addWidget(box, 1)
                 self.fade_boxes[name] = box
             holder = QWidget()
             holder.setLayout(line)
-            self.fade_section.row(tr(label), holder, row_index)
-            self.fade_rows[label] = (
-                self.fade_section.grid.itemAtPosition(row_index, 0).widget(), holder)
+            section = self.fade_section if label == "Picture" else self.sound_fade_section
+            words = section.row(tr("In"), holder, 0)
+            self.fade_rows[label] = (words, holder)
 
         # The lists: hidden areas, parts with their own speed, recordings, sound tracks
         self.hide_section = Section(tr("Hide something"))
@@ -419,7 +410,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.audio_section.grid.addWidget(self.mute_box, 0, 0, 1, 2)
         self.mp3_box = QComboBox()
         for label in QUALITY_PRESETS:
-            self.mp3_box.addItem(tr(label), label)
+            self.mp3_box.addItem(isolate(tr(label)), label)
         self.mp3_box.currentIndexChanged.connect(
             lambda: self._edit(
                 lambda s: setattr(s, "audio_quality", self.mp3_box.currentData()), tr(
@@ -429,14 +420,14 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.audio_section.grid.addWidget(self.mp3_label, 1, 0)
         self.audio_section.grid.addWidget(self.mp3_box, 1, 1)
 
-        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider = Slider(0)
         self.volume_slider.setRange(round(VOLUME_MIN), round(VOLUME_MAX))
         self.volume_slider.setToolTip(
             tr(
                 "Make the sound louder or quieter. +6 dB doubles its strength, "
                 "−6 dB halves it."))
         self.volume_label = QLabel("0 dB")
-        self.volume_label.setMinimumWidth(48)
+        self.volume_label.setFixedWidth(52)
         self.volume_slider.valueChanged.connect(
             lambda v: self._edit(
                 lambda s: setattr(s.edit, "volume", float(v)), tr("Volume"), final=not self.
@@ -446,6 +437,8 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 lambda s: setattr(s.edit, "volume", float(self.volume_slider.value())), tr(
                     "Volume")))
         self.volume_slider.valueChanged.connect(lambda v: self.volume_label.setText(_db_text(v)))
+        self.volume_label.setAlignment(
+            Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter)
         self.volume_holder = self._slider_row(self.volume_slider, self.volume_label)
         self.audio_section.row(tr("Volume"), self.volume_holder, 2)
 
@@ -498,7 +491,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.music_missing.hide()
         self.audio_section.grid.addWidget(self.music_missing, 6, 1)
 
-        self.music_slider = QSlider(Qt.Orientation.Horizontal)
+        self.music_slider = Slider()
         self.music_slider.setRange(round(MUSIC_VOLUME_MIN), round(MUSIC_VOLUME_MAX))
         self.music_slider.setToolTip(
             tr(
@@ -506,7 +499,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 "its own plays "
                 "the music at full volume."))
         self.music_label = QLabel()
-        self.music_label.setMinimumWidth(48)
+        self.music_label.setFixedWidth(52)
         self.music_slider.valueChanged.connect(
             lambda v: self._edit(
                 lambda s: setattr(s.edit, "music_volume", float(v)), tr("Music volume"),
@@ -516,6 +509,8 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
                 lambda s: setattr(s.edit, "music_volume", float(self.music_slider.value())),
                 tr("Music volume")))
         self.music_slider.valueChanged.connect(lambda v: self.music_label.setText(_db_text(v)))
+        self.music_label.setAlignment(
+            Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter)
         self.music_holder = self._slider_row(self.music_slider, self.music_label)
         self.audio_section.row(tr("Music volume"), self.music_holder, 7)
         self.duck_box = QCheckBox(tr("Lower the music when people talk"))
@@ -620,7 +615,7 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.limit_box.addItem(tr("Custom…"), None)
         self.limit_box.currentIndexChanged.connect(self._limit_chosen)
         row("limit", tr("Limit"), self.limit_box, 7)
-        self.limit_spin = QDoubleSpinBox()
+        self.limit_spin = SpinBox()
         self.limit_spin.setRange(*TARGET_RANGE)
         self.limit_spin.setDecimals(1)
         self.limit_spin.setSuffix(" MB")
@@ -667,22 +662,12 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         self.quality_rows["gpu"] = [self.gpu_box, self.gpu_label]
         self.set_gpu_name(None, searching=True)
 
-        # Export location (applies to every export, not one file)
-        self.export_section = Section(tr("Save to"))
-        self.folder_label = Note()
-        self.folder_label.setWordWrap(True)
-        self.export_section.grid.addWidget(self.folder_label, 0, 0, 1, 2)
-        change = self.change_button = QPushButton(tr("Change…"))
-        change.clicked.connect(self.outputFolderRequested)
-        self.export_section.grid.addWidget(change, 1, 0, 1, 2)
-
         self.sections = [
             self.output_section, self.frame_section, self.adjust_section, self.trim_section,
             self.speed_section, self.fade_section, self.captions_section, self.subtitles_section,
             self.audio_section, self.quality_section, self.hide_section, self.voice_section,
-            self.tracks_section
+            self.tracks_section, self.sound_fade_section
         ]
-        self.all_sections = self.sections + [self.export_section]
         # One page for each tool: only one is shown. What is about the export itself, and the exact
         # times, are in windows of their own (see `export_options` and `times`).
         self.pages: dict[str, QWidget] = {}
@@ -690,15 +675,15 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             "picture": (self.adjust_section, self.hide_section, self.fade_section),
             "text": (self.captions_section, ),
             "captions": (self.subtitles_section, ),
-            "sound": (self.voice_section, self.audio_section, self.tracks_section),
+            "sound":
+            (self.voice_section, self.audio_section, self.sound_fade_section, self.tracks_section),
             "speed": (self.speed_section, ),
         }
         for tool, sections in tools.items():
             page = self.pages[tool] = self._page(sections)
             layout.addWidget(page)
         layout.addStretch(1)
-        self.export_options = self._page(
-            (self.output_section, self.quality_section, self.export_section))
+        self.export_options = self._page((self.output_section, self.quality_section))
         self.times = self._page((self.trim_section, ))
         self.tool = ""
         self.show_tool("")
@@ -713,6 +698,24 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
             self.wheel_guard.watch(root)
         self.set_settings(None, None)
 
+    def _choose_speed(self, value: float) -> None:
+        self.speed_box.setValue(value)
+        self.show_speed_chip(value)  # (also when it was this already: a click unchecks it)
+
+    def show_speed_chip(self, speed: float) -> None:
+        for value, chip in self.speed_chips.items():
+            chip.setChecked(abs(value - speed) < 0.005)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.head.setGeometry(0, 0, self.width(), HEAD_HEIGHT)
+
+    def _head_line(self, value: int) -> None:
+        """A line below the name once something is scrolled behind it."""
+        if bool(self.head.property("scrolled")) != bool(value):
+            self.head.setProperty("scrolled", bool(value))
+            repolish(self.head)
+
     @staticmethod
     def _page(sections) -> QWidget:
         """`sections` one below the other. A page with one of them needs no heading: its place in
@@ -720,11 +723,10 @@ class Inspector(ShowingMixin, EditingMixin, QScrollArea):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(20)
         for section in sections:
             section.header.setChecked(True)
-            section.header.setVisible(len(sections) > 1)
-            section.fix()
+            section.fix(len(sections) > 1)
             layout.addWidget(section)
         return page
 

@@ -8,23 +8,24 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QProgressBar, QWidget, )
 
 from ..core import ConversionCancelled
-from ..i18n import tr
+from ..i18n import ntr, tr
 from ..silence import (
     DB_RANGE, DEFAULT_DB, DEFAULT_MIN, DEFAULT_PAD, MIN_RANGE, PAD_RANGE, SilencePlan,
     detect_silences, plan_silence_removal, summary,
 )
 from ..timing import Range
+from .dialogs import Dialog
+from .parts import Note
+from .slider import Slider
 
 # The sliders count whole steps: tenths of a second for the length, 0.05 s for the padding.
 MIN_STEP, PAD_STEP = 0.1, 0.05
 
 
-class SilenceDialog(QDialog):
+class SilenceDialog(Dialog):
     """Listens to the file in the background and shows what cutting its pauses would do.
 
     After `accept()`, `keep` holds the new kept ranges (one change for the whole job)."""
@@ -36,10 +37,11 @@ class SilenceDialog(QDialog):
     def __init__(
             self, ffmpeg: str, source: Path, duration: float, keep: list[Range],
             start: Optional[float], end: Optional[float], parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("Remove silences"))
-        self.setModal(True)
-        self.setMinimumWidth(440)
+        super().__init__(
+            tr("Remove silences"), parent,
+            tr(
+                "Cuts out the quiet stretches, like pauses between sentences. "
+                "You can still adjust the cuts on the timeline afterwards."), 480)
         self.ffmpeg, self.source, self.duration = ffmpeg, source, duration
         self.original_keep, self.start, self.end = list(keep), start, end
         self.keep: list[Range] = list(keep)
@@ -49,15 +51,7 @@ class SilenceDialog(QDialog):
         self._cancel: Optional[threading.Event] = None
         self._thread: Optional[threading.Thread] = None
 
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
-        intro = QLabel(
-            tr(
-                "Cuts out the quiet stretches, like pauses between sentences. "
-                "You can still adjust the cuts on the timeline afterwards."))
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
+        layout = self.body
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)
@@ -69,28 +63,41 @@ class SilenceDialog(QDialog):
                 "Sound below this level counts as silence. Raise it if background noise "
                 "keeps pauses from being found."))
         self.min_slider, self.min_label = self._slider(
-            grid, 1, tr("Longer than"), MIN_RANGE[0], MIN_RANGE[1], MIN_STEP, DEFAULT_MIN)
+            grid, 2, tr("Longer than"), MIN_RANGE[0], MIN_RANGE[1], MIN_STEP, DEFAULT_MIN)
         self.min_slider.setToolTip(tr("Only pauses at least this long are cut"))
         self.pad_slider, self.pad_label = self._slider(
-            grid, 2, tr("Keep a little silence"), PAD_RANGE[0], PAD_RANGE[1], PAD_STEP,
+            grid, 3, tr("Keep a little silence"), PAD_RANGE[0], PAD_RANGE[1], PAD_STEP,
             DEFAULT_PAD)
         self.pad_slider.setToolTip(
             tr("Silence left on each side of the speech, so words aren't clipped"))
+        ends = QHBoxLayout()  # what the two ends of the first slider mean
+        room = 56 + 6  # the number beside the slider
+        start = 8
+        ends.setContentsMargins(
+            *((room, 0, start, 0) if self.isRightToLeft() else (start, 0, room, 0)))
+        for text in (tr("Only silence"), tr("Quiet talking too")):
+            end = QLabel(text)
+            end.setObjectName("muted")
+            ends.addWidget(end)
+        ends.insertStretch(1, 1)
+        grid.addLayout(ends, 1, 1)
         layout.addLayout(grid)
 
-        self.summary_label = QLabel(tr("Listening…"))
-        self.summary_label.setWordWrap(True)
+        self.summary_label = Note(tr("Listening…"))
         self.summary_label.setMinimumHeight(40)
         layout.addWidget(self.summary_label)
-
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
-        self.apply_button = self.buttons.button(QDialogButtonBox.StandardButton.Apply)
-        self.apply_button.setText(tr("Apply"))
+        self.busy = QProgressBar()
+        self.busy.setObjectName("thin")
+        self.busy.setRange(0, 0)
+        self.busy.setTextVisible(False)
+        policy = self.busy.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.busy.setSizePolicy(policy)
+        self.busy.setFixedHeight(3)
+        layout.addWidget(self.busy)
+        self.apply_button = self.foot(tr("Cut out the pauses"))
         self.apply_button.setEnabled(False)
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancel"))
-        self.buttons.clicked.connect(self._button_clicked)
-        layout.addWidget(self.buttons)
+        self.apply_button.clicked.connect(self.accept)
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -108,7 +115,7 @@ class SilenceDialog(QDialog):
             value: float):
         text = QLabel(name)
         text.setObjectName("muted")
-        slider = QSlider(Qt.Orientation.Horizontal)
+        slider = Slider()
         slider.setRange(round(low / step), round(high / step))
         slider.setValue(round(value / step))
         shown = QLabel()
@@ -211,21 +218,20 @@ class SilenceDialog(QDialog):
         self.plan = plan_silence_removal(
             self.original_keep, self.silences, self.start, self.end, self.duration, self.padding)
         self._say(summary(self.plan))
-        self.apply_button.setEnabled(bool(self.plan.cuts))
+        count = len(self.plan.cuts)
+        self.apply_button.setEnabled(bool(count))
+        self.apply_button.setText(
+            ntr(count, "Cut out {n} pause", "Cut out {n} pauses"
+                ) if count else tr("Cut out the pauses"))
 
     def _say(self, text: str, error: bool = False) -> None:
+        self.busy.setVisible(text == tr("Listening…"))
         self.summary_label.setObjectName("error" if error else "")
         self.summary_label.setText(text)
         self.summary_label.style().unpolish(self.summary_label)
         self.summary_label.style().polish(self.summary_label)
 
     # ----- closing ------------------------------------------------------------
-
-    def _button_clicked(self, button) -> None:
-        if button is self.apply_button:
-            self.accept()
-        else:
-            self.reject()
 
     def accept(self) -> None:
         if self.plan is None or not self.plan.cuts:

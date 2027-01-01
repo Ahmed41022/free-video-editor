@@ -11,9 +11,7 @@ from typing import Optional
 
 from PySide6.QtCore import QSettings, QSize, QTimer
 from PySide6.QtGui import QImageReader
-from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-from ... import APP_NAME
 from ...core import is_photo_file
 from ...i18n import isolate, tr
 from ...media import extract_still, probe_file
@@ -22,6 +20,7 @@ from ...projects import (
     DuplicateName, FileEntry, InvalidName, ProjectData, ProjectError, ProjectInfo, ProjectStore,
     Recovery, clean_name, default_folder, format_date_time,
 )
+from .. import dialogs
 from .items import MediaItem
 
 log = logging.getLogger(__name__)
@@ -264,36 +263,34 @@ class ProjectsMixin:
         self._update_title()
         return True
 
-    def _ask_name(self, title: str, default: str, exclude: Optional[str] = None) -> Optional[str]:
-        """Ask for a project name until it is usable (not empty, not another project's name, in
-        any capitals). None if the person gave up."""
+    def _ask_name(self, title: str, does: str, default: str,
+                  exclude: Optional[str] = None) -> Optional[str]:
+        """Ask for a name until it is usable (not empty, not the name of other work, in any
+        capitals). None if the person gave up."""
         while True:
-            text, ok = QInputDialog.getText(self, title, tr("Project name"), text=default)
+            text, ok = dialogs.ask_text(self, title, does, default)
             if not ok:
                 return None
             default = text
             try:
                 name = clean_name(text)
             except InvalidName:
-                QMessageBox.warning(
-                    self, APP_NAME, tr("Type a name for the project (up to 80 characters)."))
+                dialogs.tell(
+                    self, tr("Another name, please"), tr("A name has 1 to 80 characters."))
                 continue
             existing = self.projects.existing_name(name, exclude)
             if existing is not None:
-                QMessageBox.warning(
-                    self, APP_NAME,
-                    tr(
-                        "There is already a project called {name}. Two projects can't have "
-                        "the same name, so choose another.", name=isolate(existing)))
+                dialogs.tell(
+                    self, tr("Another name, please"),
+                    tr("There is already work called {name}.", name=isolate(existing)))
                 continue
             return name
 
     # ----- making, opening, renaming, deleting
 
     def _warn_not_saved(self, exc: Exception) -> None:
-        QMessageBox.warning(
-            self, APP_NAME,
-            tr("Couldn't save your work: {reason}", reason=getattr(exc, "strerror", None) or exc))
+        dialogs.tell(
+            self, tr("Couldn't save your work"), str(getattr(exc, "strerror", None) or exc))
 
     def new_work(self) -> None:
         """Put away what is open and start with an empty window."""
@@ -307,8 +304,7 @@ class ProjectsMixin:
         try:  # read it first: a project that can't be read must change nothing
             data = self.projects.load(ident)
         except ProjectError as exc:
-            QMessageBox.warning(
-                self, APP_NAME, tr("Couldn't open this project: {reason}", reason=exc))
+            dialogs.tell(self, tr("Couldn't open this work"), str(exc))
             self.refresh_home()
             return
         if not self._leave_work():
@@ -370,18 +366,19 @@ class ProjectsMixin:
         if ident is None:
             if self.items:  # not kept yet: giving it a name is a reason to
                 base = self.projects.suggest_name(self.items[0].path.stem[:70])
-                name = self._ask_name(tr("Name this work"), base)
+                name = self._ask_name(tr("Name this work"), tr("Save"), base)
                 if name is not None and self._keep_as_project(name):
                     self.save_work_now()
             return
         current = next((i.name for i in self.projects.list() if i.id == ident), "")
-        name = self._ask_name(tr("Rename the project"), current, exclude=ident)
+        name = self._ask_name(tr("Rename this work"), tr("Rename"), current, exclude=ident)
         if name is None or name == current:
             return
         try:
             self.projects.rename(ident, name)
         except DuplicateName:
-            QMessageBox.warning(self, APP_NAME, tr("That name was just taken. Try another."))
+            dialogs.tell(
+                self, tr("Another name, please"), tr("That name was just taken. Try another."))
             return
         except (ProjectError, OSError) as exc:
             self._warn_not_saved(exc)
@@ -394,13 +391,9 @@ class ProjectsMixin:
 
     def delete_project(self, ident: str) -> None:
         name = next((i.name for i in self.projects.list() if i.id == ident), "")
-        answer = QMessageBox.question(
-            self, tr("Delete the project"),
-            tr(
-                "Delete the project {name} from your history? This removes only the project "
-                "(its list of files, its settings and its picture). Your videos are not "
-                "deleted or changed.", name=isolate(name)))
-        if answer != QMessageBox.StandardButton.Yes:
+        if not dialogs.question(self, tr("Delete “{name}”?", name=isolate(name)), tr(
+                "This removes the work from the app: its list of files and your changes. Your "
+                "videos are not deleted or changed."), tr("Delete"), danger=True):
             return
         if self.project is not None and self.project.id == ident:
             self._clear_work()
@@ -421,10 +414,9 @@ class ProjectsMixin:
         return True
 
     def _leave_unsaved(self) -> bool:
-        answer = QMessageBox.question(
-            self, tr("Couldn't save"),
-            tr("Your last changes couldn't be saved. Leave without them?"))
-        return answer == QMessageBox.StandardButton.Yes
+        return dialogs.question(
+            self, tr("Leave without saving?"), tr("Your last changes couldn't be saved."),
+            tr("Leave anyway"), danger=True)
 
     def _finish_work(self) -> bool:
         """The window is closing: save the work. False keeps the window open."""
@@ -442,8 +434,7 @@ class ProjectsMixin:
         try:
             data = self.projects.load_recovery(recovery.path)
         except ProjectError as exc:
-            QMessageBox.warning(
-                self, APP_NAME, tr("Couldn't recover this work: {reason}", reason=exc))
+            dialogs.tell(self, tr("Couldn't recover this work"), str(exc))
             return
         if not self._leave_work():
             return
@@ -455,12 +446,10 @@ class ProjectsMixin:
             self.refresh_home()
 
     def discard_recovery(self, recovery: Recovery) -> None:
-        answer = QMessageBox.question(
-            self, tr("Discard recovered work"),
-            tr(
-                "Discard the work from {date}? It can't be brought back.",
-                date=isolate(format_date_time(recovery.saved))))
-        if answer == QMessageBox.StandardButton.Yes:
+        if dialogs.question(self, tr("Discard this work?"),
+                            tr("The work from {date} can't be brought back.",
+                               date=isolate(format_date_time(recovery.saved))), tr("Discard"),
+                            danger=True):
             self.projects.remove_recovery(self.projects.recovery_session(recovery.path))
             if self.at_home:
                 self.refresh_home()

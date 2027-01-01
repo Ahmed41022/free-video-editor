@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QByteArray
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
-from ... import APP_NAME, autoupdate, i18n, updates
+from ... import autoupdate, i18n, updates
 from ...i18n import tr
-from .. import language, theme, title_bar
+from .. import dialogs, language, theme, title_bar
 from .windows import GPU_KEY
 
 
@@ -28,27 +28,20 @@ class PreferencesMixin:
     def _ask_restart(self) -> bool:
         """Say that the language changes at the next start; True if the user wants to restart
         now."""
-        box = QMessageBox(
-            QMessageBox.Icon.Question, tr("Language"),
-            tr("The new language is used the next time the app starts."), parent=self)
-        box.setInformativeText(
-            tr("Restart now? Your work is saved first and opened again just as it is."))
-        restart = box.addButton(tr("Restart now"), QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(tr("Later"), QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        answer = box.clickedButton() is restart
-        box.deleteLater()
-        return answer
+        return dialogs.question(
+            self, tr("Restart the app?"),
+            tr(
+                "The new language is used the next time the app starts. Your work is saved first "
+                "and opened again just as it is."), tr("Restart now"), tr("Later"))
 
     def restart_app(self) -> None:
         """Start the app again with the same files and close this window (asking first about
         exports still running). If the new copy can't be started, this window stays open and says
         so."""
         paths = [str(item.path) for item in self.items]
-        if self.queue.busy and QMessageBox.question(
-                self, tr("Exports still running"),
-                tr("Some exports haven't finished. Stop them and quit?"
-                   )) != QMessageBox.StandardButton.Yes:
+        if self.queue.busy and not dialogs.question(self, tr("Stop the exports?"),
+                                                    tr("Some exports haven't finished."),
+                                                    tr("Stop them"), danger=True):
             return
         resume = self._hand_over_work()
         if resume is False:
@@ -63,11 +56,9 @@ class PreferencesMixin:
             self._work_handed_over = False
             if self.instance is not None:
                 self.instance.listen()
-            QMessageBox.warning(
-                self, APP_NAME,
-                tr(
-                    "Couldn't restart the app. Close it and open it again yourself "
-                    "to use the new language."))
+            dialogs.tell(
+                self, tr("Couldn't restart the app"),
+                tr("Close it and open it again yourself to use the new language."))
             return
         self._restarting = True  # the question about running exports was answered above
         if not self.close():
@@ -81,8 +72,9 @@ class PreferencesMixin:
         if self.project is None and not self.items:
             return None
         if not self.save_work_now(feedback=False):
-            QMessageBox.warning(
-                self, APP_NAME, tr("Your work couldn't be saved, so the app was not restarted."))
+            dialogs.tell(
+                self, tr("Couldn't save"),
+                tr("Your work couldn't be saved, so the app was not restarted."))
             return False
         self._work_handed_over = True
         if self.project is not None:

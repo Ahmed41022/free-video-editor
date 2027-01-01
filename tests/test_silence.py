@@ -634,7 +634,7 @@ class DialogTests(unittest.TestCase):
             [(0.0, 2.15), (3.85, 5.0), (5.0, 6.15), (7.85, 10.0)])  # the split at 5 is still there
         other = self.open()
         self.assertTrue(pump(TIMEOUT, lambda: other.plan is not None))
-        other.buttons.button(other.buttons.StandardButton.Cancel).click()
+        other.cancel_button.click()
         self.assertEqual(other.result(), other.DialogCode.Rejected)
         self.assertEqual(other.keep, [])
 
@@ -781,30 +781,11 @@ class EditorTests(unittest.TestCase):
 
         return mock.patch("video_converter.ui.silence_dialog.SilenceDialog.exec", fake_exec)
 
-    def test_the_button_is_in_trim_and_cut_and_asks_the_window(self):
-        self.load(self.talk)
-        button = self.window.inspector.silence_button
-        self.assertEqual(button.text(), "Remove silences…")
-        self.assertTrue(button.isEnabled())
-        self.assertIs(self.window.inspector.trim_section.body, button.parentWidget())
-        with mock.patch.object(self.window, "remove_silences") as asked:
-            self.window.inspector.removeSilencesRequested.disconnect()
-            self.window.inspector.removeSilencesRequested.connect(asked)
-            button.click()
-        asked.assert_called_once()
-
-    def test_it_is_off_with_a_reason_for_a_file_without_sound(self):
+    def test_it_says_why_not_for_a_file_without_sound(self):
         self.load(self.mute)
-        button = self.window.inspector.silence_button
-        self.assertFalse(button.isEnabled())
-        self.assertIn("no sound", button.toolTip())
         self.window.remove_silences()
         self.assertEqual(self.window.undo_stack.count(), 0)
         self.assertIn("no sound", self.window.statusBar().currentMessage())
-        self.load(self.talk)
-        self.window.media_list.setCurrentRow(1)
-        self.assertTrue(pump(TIMEOUT, lambda: self.window.current.path == self.talk))
-        self.assertTrue(button.isEnabled())
 
     def test_applying_is_one_undo_step_and_the_timeline_shows_the_cuts(self):
         self.load(self.talk)
@@ -819,8 +800,6 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(
             self.window.timeline.keep, keep)  # the same cuts a person would make by hand
         self.assertEqual(self.window.player.segments, keep)
-        self.assertTrue(self.window.inspector.restore_button.isEnabled())
-        self.assertIn("Cut out", self.window.inspector.cut_info.text())
 
         self.window.undo_stack.undo()
         self.assertEqual(item.settings.edit.keep, [])

@@ -201,10 +201,10 @@ class PanelTests(unittest.TestCase):
 
     def test_the_box_controls_wait_for_the_box(self):
         self.show(VideoEdit(texts=[TextItem(text="one", box=False)]))
-        self.assertFalse(self.panel.box_button.isEnabled())
-        self.assertFalse(self.panel.box_opacity.isEnabled())
+        self.assertTrue(self.panel.box_row.isHidden())
+        self.assertTrue(self.panel.box_row.isHidden())
         self.show(VideoEdit(texts=[TextItem(text="one", box=True)]))
-        self.assertTrue(self.panel.box_button.isEnabled())
+        self.assertFalse(self.panel.box_row.isHidden())
 
     def test_the_position_buttons(self):
         self.show(VideoEdit(texts=[TextItem(text="one", x=0.1, y=0.4)]))
@@ -354,8 +354,7 @@ class PanelTests(unittest.TestCase):
                             return_value=(str(path), "")):
                 self.panel.sub_choose.click()
             settings, label, _ = self.edits[-1]
-            self.assertEqual(
-                (label, settings.edit.subtitles.file), ("Choose subtitles", str(path)))
+            self.assertEqual((label, settings.edit.subtitles.file), ("Choose captions", str(path)))
             self.inspector.set_settings(settings, 10.0)
             self.assertFalse(self.panel.sub_options.isHidden())
             self.assertEqual(self.panel.sub_name.text(), "talk.srt")
@@ -422,7 +421,7 @@ class PanelTests(unittest.TestCase):
                 self.panel.sub_options.isEnabled())  # the file decides, not these controls
             self.panel.sub_own_style.click()
             settings, label, _ = self.edits[-1]
-            self.assertEqual(label, "Subtitle style")
+            self.assertEqual(label, "Caption style")
             self.assertFalse(settings.edit.subtitles.own_style)
             self.inspector.set_settings(settings, 10.0)
             self.assertTrue(self.panel.sub_options.isEnabled())
@@ -640,7 +639,7 @@ class OverlayViewTests(unittest.TestCase):
     def test_clearing_forgets_the_overlays(self):
         self.view.set_overlays([TextItem(text="Hello")], Logo(), (1280, 720), 1.0)
         self.view.set_selected_overlay(("text", 0))
-        self.view.clear("Loading…")
+        self.view.clear("loading")
         self.assertEqual(
             (self.view.texts, self.view.out_size, self.view.selected), ([], None, None))
         self.assertEqual(self.view.overlay_rects(), [])

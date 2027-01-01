@@ -114,6 +114,8 @@ _SHAPES = {
     '<path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
     "record":
     '<circle cx="12" cy="12" r="6" fill="C" stroke="none"/>',
+    "stop":
+    '<rect x="7" y="7" width="10" height="10" rx="1.500" fill="C" stroke="none"/>',
     "hide":
     '<path d="M4 4h5v5H4zM15 4h5v5h-5zM9.500 9.500h5v5h-5zM4 15h5v5H4zM15'
     ' 15h5v5h-5z" fill="C" stroke="none"/>',
@@ -132,6 +134,14 @@ _SHAPES = {
     '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/>',
     "chat":
     '<path d="M4 5h16v11H9l-5 4z"/>',
+    "whatsapp":
+    '<path d="M4 20l1.300-4a8.500 8.500 0 1 1 3.200 3z"/>'
+    '<path d="M9.500 8.500c0 3.500 2.500 6 6 6"/>',
+    "onward":
+    '<path d="M9 6l6 6-6 6"/>',
+    "keyboard":
+    '<rect x="2" y="6" width="20" height="12" rx="2"/>'
+    '<path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
     "tv":
     '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 21h6"/>',
     "gif":
@@ -150,31 +160,39 @@ _SHAPES = {
 # Arrows that point back or forward in the user's writing direction: drawn flipped in a
 # right-to-left language. (Icons tied to the timeline, like the trim marks and the skip buttons,
 # stay as they are: time runs left to right.)
-MIRRORED_IN_RTL = frozenset({"undo", "redo"})
+MIRRORED_IN_RTL = frozenset({"undo", "redo", "onward"})
 
 
-def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
-    color = color or theme.colors()["text"]
-    mirror = name in MIRRORED_IN_RTL and QApplication.layoutDirection(
-    ) == Qt.LayoutDirection.RightToLeft
+def _draw(name: str, color: str, size: int, scale: int, mirror: bool) -> QPixmap:
     shape = _SHAPES[name].replace('"C"', f'"{color}"')
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
         f'stroke="{color}" '
         f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{shape}</svg>')
     renderer = QSvgRenderer(QByteArray(svg.encode()))
+    pixmap = QPixmap(size * scale, size * scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    if mirror:
+        painter.translate(size * scale, 0)
+        painter.scale(-1, 1)
+    renderer.render(painter, QRectF(0, 0, size * scale, size * scale))
+    painter.end()
+    pixmap.setDevicePixelRatio(scale)
+    return pixmap
+
+
+def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
+    """The picture `name` in `color` (the theme's text color), and pale for what is off."""
+    color = color or theme.colors()["text"]
+    mirror = name in MIRRORED_IN_RTL and QApplication.layoutDirection(
+    ) == Qt.LayoutDirection.RightToLeft
     result = QIcon()
     for scale in (1, 2):
-        pixmap = QPixmap(size * scale, size * scale)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        if mirror:
-            painter.translate(size * scale, 0)
-            painter.scale(-1, 1)
-        renderer.render(painter, QRectF(0, 0, size * scale, size * scale))
-        painter.end()
-        pixmap.setDevicePixelRatio(scale)
-        result.addPixmap(pixmap)
+        result.addPixmap(_draw(name, color, size, scale, mirror))
+        result.addPixmap(
+            _draw(name,
+                  theme.colors()["faint"], size, scale, mirror), QIcon.Mode.Disabled)
     return result
 
 
@@ -186,16 +204,17 @@ def beside_text(
     picture, result = icon(name, color, size), QIcon()
     if rtl is None:
         rtl = QApplication.layoutDirection() == Qt.LayoutDirection.RightToLeft
-    for scale in (1, 2):
-        pixmap = QPixmap((size + gap) * scale, size * scale)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        # (the place is given in full, or a pixmap made for a fine screen is drawn smaller)
-        place = QRect(gap * scale if rtl else 0, 0, size * scale, size * scale)
-        painter.drawPixmap(place, picture.pixmap(QSize(size, size), scale))
-        painter.end()
-        pixmap.setDevicePixelRatio(scale)
-        result.addPixmap(pixmap)
+    for mode in (QIcon.Mode.Normal, QIcon.Mode.Disabled):
+        for scale in (1, 2):
+            pixmap = QPixmap((size + gap) * scale, size * scale)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            # (the place is given in full, or a pixmap made for a fine screen is drawn smaller)
+            place = QRect(gap * scale if rtl else 0, 0, size * scale, size * scale)
+            painter.drawPixmap(place, picture.pixmap(QSize(size, size), scale, mode))
+            painter.end()
+            pixmap.setDevicePixelRatio(scale)
+            result.addPixmap(pixmap, mode)
     return result
 
 

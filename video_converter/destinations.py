@@ -56,7 +56,7 @@ DESTINATIONS = (
         "discord", "chat", N_("Discord"), N_("Under 10 MB each"), _video(target_mb=10.0),
         each=True),
     Destination(
-        "whatsapp", "chat", N_("WhatsApp"), N_("Under 16 MB each"),
+        "whatsapp", "whatsapp", N_("WhatsApp"), N_("Under 16 MB each"),
         _video(target_mb=16.0, frame_rate=30), each=True),
     Destination(
         "email", "mail", N_("Email"), N_("Under 25 MB each"), _video(target_mb=25.0), each=True),

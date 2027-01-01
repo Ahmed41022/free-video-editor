@@ -281,19 +281,9 @@ def licenses_link() -> str:
     return folder.as_uri() if folder is not None else LICENSES_URL
 
 
-def about_text() -> str:
-    """The About box's text, as HTML for a Qt label."""
-    return (
-        f"<h3>{APP_NAME} {__version__}</h3>"
-        "<p>" + tr(
-            "A free video editor for your PC: reshape videos for phones, crop, cut, join, "
-            "speed up, "
-            "color and stabilize them, or turn them into MP3s. Everything happens on your "
-            "computer.") + "</p>"
-        "<p>" + tr("Released under the MIT License.") + "<br>" +
-        tr("Source code and help: {link}", link=f'<a href="{REPO_URL}">{REPO_URL}</a>') + "<br>" +
-        f'<a href="{licenses_link()}">' + tr("Third-party licenses") + "</a></p>"
-        "<p>" + tr(
-            "Built with {ffmpeg} for all the video work and {qt} (PySide6) for the window. "
-            "Thanks to everyone who makes them.", ffmpeg='<a href="https://ffmpeg.org">FFmpeg</a>',
-            qt='<a href="https://www.qt.io/qt-for-python">Qt for Python</a>') + "</p>")
+def credits_text() -> str:
+    """Whose work the app is made of, for the About window."""
+    return " ".join(
+        (
+            tr("Released under the MIT License."),
+            tr("Built with {ffmpeg} and {qt}.", ffmpeg="FFmpeg", qt="Qt for Python")))

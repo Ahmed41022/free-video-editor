@@ -20,7 +20,9 @@ try:
     from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt
     from PySide6.QtGui import QWheelEvent
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+    from PySide6.QtWidgets import QApplication
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -155,7 +157,7 @@ class ShortcutKeyTests(WindowTestCase):
         combo.setFocus()
         QTest.keyClick(combo, Qt.Key.Key_S)  # type-ahead, not a split
         self.assertEqual(item.settings.edit.keep, [])
-        button = window.inspector.remove_part_button
+        button = window.inspector.look_group.button(0)
         button.setFocus()
         for key in (Qt.Key.Key_X, Qt.Key.Key_I, Qt.Key.Key_O, Qt.Key.Key_J, Qt.Key.Key_L):
             QTest.keyClick(button, key)
@@ -629,10 +631,6 @@ class TimelineTextTests(unittest.TestCase):
         self.assertNotEqual(timeline.wave_message(), "No sound")
         timeline.setWaveform([], loading=True)
         self.assertNotEqual(timeline.wave_message(), "Loading…")
-        from video_converter import i18n
-        self.assertNotEqual(
-            i18n.tr("The timeline appears when you select a video"),
-            "The timeline appears when you select a video")
         timeline.resize(600, 120)
         timeline.grab()  # painting the empty timeline, and then a loaded one, works
         timeline.setDuration(10.0)
@@ -667,30 +665,6 @@ class TimelineTextTests(unittest.TestCase):
                 left + metrics.horizontalAdvance(label),
                 timeline.width() - 2, label)
             t += step
-
-
-@unittest.skipUnless(FFMPEG, "needs ffmpeg")
-class CutListArabicTests(WindowTestCase):
-
-    def cut_info(self):
-        from video_converter.video import VideoEdit
-        from video_converter.project import ClipSettings
-        edit = VideoEdit(keep=[(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)])
-        self.window.inspector.set_settings(ClipSettings(edit=edit), 10.0)
-        return self.window.inspector.cut_info.text()
-
-    def test_english_cut_list_is_unchanged(self):
-        text = self.cut_info()
-        self.assertIn("Cut out: 0:01.0–0:02.0, 0:03.0–0:04.0, 0:05.0–0:10.0", text)
-
-    def test_each_range_is_isolated_and_the_separator_is_arabic(self):
-        from video_converter.i18n import FSI, PDI
-        use_arabic(self)
-        text = self.cut_info()
-        for span in ("0:01.0–0:02.0", "0:03.0–0:04.0", "0:05.0–0:10.0"):
-            self.assertIn(f"{FSI}{span}{PDI}", text)
-        self.assertIn(f"{PDI}، {FSI}", text)
-        self.assertNotIn(", ", text)
 
 
 class SmallFixesTests(WindowTestCase):
@@ -748,7 +722,7 @@ class SmallFixesTests(WindowTestCase):
         from video_converter.ui import language
         window = self.window
         with mock.patch.object(language, "restart", return_value=False) as restart, \
-                mock.patch.object(QMessageBox, "warning") as warning, \
+                mock.patch.object(dialogs, "tell") as warning, \
                 mock.patch.object(type(window), "close") as close:
             window.restart_app()
         restart.assert_called_once()
@@ -766,9 +740,8 @@ class SmallFixesTests(WindowTestCase):
     def test_saving_a_preset_under_an_old_name_asks_before_replacing(self):
         self.load(self.first)
         window = self.window
-        with mock.patch.object(QInputDialog, "getText", return_value=("Mine", True)), \
-                mock.patch.object(QMessageBox, "question",
-                                  return_value=QMessageBox.StandardButton.No) as asked:
+        with mock.patch.object(dialogs, "ask_text", return_value=("Mine", True)), \
+                mock.patch.object(dialogs, "question", return_value=False) as asked:
             window.save_preset()  # a new name: no question
             asked.assert_not_called()
             self.assertEqual(window.user_presets["Mine"]["edit"]["speed"], 1.0)
@@ -776,14 +749,14 @@ class SmallFixesTests(WindowTestCase):
             window.save_preset()  # the name is taken: asked, and the answer is no
             asked.assert_called_once()
             self.assertEqual(window.user_presets["Mine"]["edit"]["speed"], 1.0)
-            asked.return_value = QMessageBox.StandardButton.Yes
+            asked.return_value = True
             window.save_preset()
             self.assertEqual(window.user_presets["Mine"]["edit"]["speed"], 2.0)
 
     def test_the_output_folder_menu_opens_under_its_button(self):
         window = self.window
         shown = []
-        button = window.inspector.change_button
+        button = window.export_button
 
         class FakeMenu:
 
@@ -797,7 +770,7 @@ class SmallFixesTests(WindowTestCase):
                 shown.append(pos)
 
         with mock.patch("video_converter.ui.main_window.exporting.QMenu", FakeMenu):
-            button.click()  # the same as pressing Space on the focused button
+            window.choose_output_folder(window, button)
         self.assertEqual(len(shown), 1)
         self.assertEqual(shown[0], button.mapToGlobal(QPoint(0, button.height())))
 

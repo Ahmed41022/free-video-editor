@@ -28,14 +28,14 @@ class SelectionMixin:
             self.timeline.set_mark(None)
             self.statusBar().clearMessage()
             self._mark_dirty()  # the selected file is part of what a project keeps
-        has_file = item is not None
+        has_file = item is not None and not item.error
         for widget in (self.back_button, self.play_button, self.forward_button, self.in_button,
                        self.out_button, self.split_button, self.cut_button, self.compare_button,
                        self.more_button, self.zoom_in_button, self.zoom_out_button,
                        self.zoom_fit_button):
             widget.setEnabled(has_file)
         self._show_export_state(item)
-        self.remove_action.setEnabled(has_file)
+        self.remove_action.setEnabled(item is not None)
         self.frame_action.setEnabled(False)  # until the file's details say it has a picture
         self._update_list_actions()
         self._sync_as_is_action()
@@ -50,18 +50,19 @@ class SelectionMixin:
             self._apply_copy_priorities()
             self.player.load(None)
             self._update_preview_status()
-            self.view.clear(tr("Drop videos here, or press Add"))
+            self.view.clear("none")
             self.timeline.clear()
             self.inspector.set_settings(None, None)
             self.inspector.set_reverse_warning("")
             self.inspector.set_frame_rate_hint("")
             self._show_photo_controls(None)
+            self._sync_tools()
             self._update_title()
             self._gate_for_home()
             return
         self._update_title()
         if changed or reload:
-            self.view.clear(tr("Loading…"))
+            self.view.clear("loading", isolate(item.path.name))
             self.compare_button.setChecked(False)
             self._begin_playback(item)
         info = item.info
@@ -70,10 +71,14 @@ class SelectionMixin:
             return
         self.timeline.setDuration(info.duration or 0.0 if info else 0.0)
         self._show_time(self.player.position, info.duration or 0.0 if info else 0.0)
+        self.timeline.sound_only = info is not None and not info.has_video
         self.timeline.setThumbnails(item.thumbs)
         self.timeline.setWaveform(item.waveform, loading=item.loading or item.wave_loading)
-        if info is not None and not info.has_video:
-            self.view.clear(item.error or tr("Audio only: there's no picture to preview."))
+        self._sync_tools()
+        if item.error:
+            self.view.clear("broken", item.error, item.path.is_file())
+        elif info is not None and not info.has_video:
+            self.view.clear("sound")
         self._show_settings(item)
         self._prepare_preview_copy(item)
         self._gate_for_home()
@@ -104,14 +109,14 @@ class SelectionMixin:
     def _show_export_options(self, item: MediaItem, settings: ClipSettings) -> None:
         """The panel's export options (and every other control) for `settings`."""
         info = item.info
-        self.inspector.tracks.set_available(info.sound_tracks if info else 0)
+        self.inspector.tracks.set_available(
+            info.sound_tracks if info else 0, info is None or info.has_video)
         self.inspector.set_settings(settings, info.duration if info else None)
         self.inspector.set_has_picture(info is None or info.has_video or not info.has_audio)
         edit = settings.edit
         video_out = settings.output == OUTPUT_VIDEO
         self.inspector.set_reverse_warning(
             reverse_warning(reverse_memory(edit, info, sound_only=not video_out)) if info else "")
-        self.inspector.set_has_sound(bool(info and info.has_audio))
         self.inspector.set_frame_rate_hint(
             frame_rate_hint(info) if info and edit.frame_rate is None else "")
         has_picture = bool(info and info.has_video)

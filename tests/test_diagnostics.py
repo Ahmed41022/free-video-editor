@@ -323,11 +323,9 @@ class IssueUrlTests(unittest.TestCase):
 
 class AboutTests(unittest.TestCase):
 
-    def test_it_names_the_version_license_repository_and_credits(self):
-        text = diagnostics.about_text()
-        self.assertIn(__version__, text)
+    def test_it_names_the_license_and_credits(self):
+        text = diagnostics.credits_text()
         self.assertIn("MIT", text)
-        self.assertIn(REPO_URL, text)
         self.assertIn("FFmpeg", text)
         self.assertIn("Qt", text)
 
@@ -338,9 +336,7 @@ class AboutTests(unittest.TestCase):
         folder = diagnostics.licenses_folder()
         self.assertIsNotNone(folder)
         self.assertTrue((folder / "THIRD-PARTY-NOTICES.txt").is_file())
-        text = diagnostics.about_text()
-        self.assertIn("Third-party licenses", text)
-        self.assertIn(folder.as_uri(), text)
+        self.assertEqual(diagnostics.licenses_link(), folder.as_uri())
 
     def test_the_licenses_folder_is_found_next_to_an_installed_program_or_in_the_portable_bundle(
             self):
@@ -364,7 +360,6 @@ class AboutTests(unittest.TestCase):
     def test_without_a_licenses_folder_the_link_goes_to_the_one_on_github(self):
         with mock.patch.object(diagnostics, "licenses_folder", return_value=None):
             self.assertEqual(diagnostics.licenses_link(), REPO_URL + "/tree/main/licenses")
-            self.assertIn(REPO_URL + "/tree/main/licenses", diagnostics.about_text())
 
 
 class SystemInfoTests(unittest.TestCase):

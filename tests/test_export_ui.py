@@ -129,11 +129,16 @@ class FormatOptionsTests(unittest.TestCase):
         self.assertFalse(visible(self.inspector.format_hint, self.inspector.export_options))
 
     def test_webm_has_no_graphics_card_option_but_the_others_do(self):
+        self.inspector.set_gpu_name("A graphics card")
         for key, expected in (("mp4", True), ("hevc", True), ("mov", True), ("webm", False),
                               ("gif", False)):
             with self.subTest(format=key):
                 self.show(video_format=key)
                 self.assertEqual(self.shown("gpu"), expected)
+        self.inspector.set_gpu_name(None)  # nothing to choose: only the line that says so
+        self.show(video_format="mp4")
+        self.assertTrue(self.inspector.gpu_box.isHidden())
+        self.assertFalse(self.inspector.gpu_label.isHidden())
 
     def test_a_gif_has_its_own_options_and_none_of_the_video_ones(self):
         self.show(video_format="gif", target_mb=10.0)

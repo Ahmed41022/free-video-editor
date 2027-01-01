@@ -9,33 +9,29 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QLabel, QProgressBar,
-    QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QLabel, QProgressBar, QWidget, )
 
 from ..autocaptions import (
     DOWNLOADING, LANGUAGES, LISTENING, LOADING, PREPARING, WAITING, CaptionOptions, CaptionResult,
     make_captions,
 )
 from ..core import ConversionCancelled
-from ..i18n import N_, isolate, tr, trc
+from ..i18n import N_, isolate, join_parts, tr
 from ..speech_models import DEFAULT_MODEL, MODELS, is_downloaded
+from .dialogs import Dialog
+from .parts import Note, faint
 
 # What the window remembers between runs.
 LANGUAGE_KEY, MODEL_KEY, TRANSLATE_KEY = "captionsLanguage", "captionsModel", "captionsTranslate"
 
 HELP = N_(
-    "Listens to the speech in the video and writes it down as captions that you can fix "
-    "afterwards. "
-    "It runs entirely on this PC: the first time you use an accuracy level its speech model is "
-    "downloaded "
-    "once, and after that no internet is needed and nothing is sent anywhere.")
+    "Listens to the video and writes down what is said. You can fix the words afterwards. Nothing "
+    "leaves this PC.")
 
 Runner = Callable[..., CaptionResult]
 
 
-class AutoCaptionsDialog(QDialog):
+class AutoCaptionsDialog(Dialog):
     """Runs the captions job in the background. After `accept()`, `outcome` holds the cues (in the
     source video's time) and the language that was heard."""
 
@@ -53,10 +49,7 @@ class AutoCaptionsDialog(QDialog):
             self, ffmpeg: str, source: Path, duration: Optional[float], start: Optional[float],
             end: Optional[float], store=None, parent: Optional[QWidget] = None,
             models_root: Optional[Path] = None, runner: Runner = make_captions):
-        super().__init__(parent)
-        self.setWindowTitle(tr("Make captions automatically"))
-        self.setModal(True)
-        self.setMinimumWidth(460)
+        super().__init__(tr("Make captions"), parent, tr(HELP), 480)
         self.ffmpeg, self.source, self.duration = ffmpeg, source, duration
         self.start, self.end = start, end
         self.store, self.models_root, self.runner = store, models_root, runner
@@ -70,12 +63,7 @@ class AutoCaptionsDialog(QDialog):
         self._wait_timer.setSingleShot(True)
         self._wait_timer.timeout.connect(self._begin)
 
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
-        intro = QLabel(tr(HELP))
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
+        layout = self.body
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)
@@ -92,9 +80,7 @@ class AutoCaptionsDialog(QDialog):
             self.model_box.addItem("", key)
         self.model_box.setToolTip(
             tr("Higher accuracy takes longer and needs a bigger one-time download"))
-        self.model_note = QLabel()
-        self.model_note.setObjectName("muted")
-        self.model_note.setWordWrap(True)
+        self.model_note = faint()
         self.translate_box = QCheckBox(tr("Translate to English"))
         self.translate_box.setToolTip(
             tr(
@@ -110,28 +96,21 @@ class AutoCaptionsDialog(QDialog):
         grid.addWidget(self.translate_box, 3, 1)
         layout.addLayout(grid)
 
-        self.status = QLabel()
-        self.status.setWordWrap(True)
+        self.status = Note()
         self.status.hide()
         layout.addWidget(self.status)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.hide()
         layout.addWidget(self.bar)
-        self.error = QLabel()
+        self.error = Note()
         self.error.setObjectName("error")
-        self.error.setWordWrap(True)
         self.error.hide()
         layout.addWidget(self.error)
 
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self.start_button = self.buttons.addButton(
-            trc("button", "Start"), QDialogButtonBox.ButtonRole.AcceptRole)
-        self.cancel_button = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        self.cancel_button.setText(tr("Cancel"))
+        layout.addStretch(1)
+        self.start_button = self.foot(tr("Make captions"))
         self.start_button.clicked.connect(self.start_work)
-        self.cancel_button.clicked.connect(self.reject)
-        layout.addWidget(self.buttons)
 
         self.worked.connect(self._worked)
         self.progressed.connect(self._progressed)
@@ -183,20 +162,16 @@ class AutoCaptionsDialog(QDialog):
         current = self.model_box.currentData()
         self.model_box.blockSignals(True)
         for i, (key, model) in enumerate(MODELS.items()):
-            ready = is_downloaded(model, self.models_root)
-            fill = {"model": model.display_label, "size": isolate(model.size_text)}
             self.model_box.setItemText(
-                i,
-                tr("{model} ({size}, downloaded)", **fill) if ready else tr(
-                    "{model} ({size}, needs a download)", **fill))
+                i, join_parts([model.display_label, isolate(model.size_text)]))
         self.model_box.setCurrentIndex(max(self.model_box.findData(current), 0))
         self.model_box.blockSignals(False)
         model = MODELS[self.model_key]
         ready = is_downloaded(model, self.models_root)
         note, size = model.display_note, isolate(model.size_text)
         self.model_note.setText(
-            tr("{note} Already downloaded.", note=note) if ready else tr(
-                "{note} A one-time download of {size} is needed.", note=note, size=size))
+            tr("{note} On this PC.", note=note
+               ) if ready else tr("{note} Downloads {size} once.", note=note, size=size))
 
     # ----- working -------------------------------------------------------------
 

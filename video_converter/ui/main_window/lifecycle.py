@@ -7,9 +7,10 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
 from ...i18n import tr
+from .. import dialogs
 
 
 class LifecycleMixin:
@@ -86,10 +87,9 @@ class LifecycleMixin:
             event.ignore()
             return
         if self.queue.busy and not self._restarting:
-            answer = QMessageBox.question(
-                self, tr("Exports still running"),
-                tr("Some exports haven't finished. Stop them and quit?"))
-            if answer != QMessageBox.StandardButton.Yes:
+            if not dialogs.question(self, tr("Stop the exports?"),
+                                    tr("Some exports haven't finished."), tr("Stop them"),
+                                    danger=True):
                 event.ignore()
                 return
         if not self._restarting and not self._finish_work():

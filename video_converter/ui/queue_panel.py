@@ -1,4 +1,4 @@
-"""The export queue panel at the bottom of the window."""
+"""The list of exports: what is waiting, running, done or failed."""
 
 from __future__ import annotations
 
@@ -7,19 +7,23 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-    QToolButton, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import diagnostics, i18n
+from .. import APP_NAME, diagnostics, i18n
 from ..core import format_time
 from ..gpu import CPU_FALLBACK_NOTE
-from ..i18n import isolate, join_parts, tr
+from ..i18n import N_, isolate, join_parts, tr
 from ..jobs import Job, JobQueue, JobState
-from . import icons
+from . import icons, theme
+from .dialogs import Dialog
+from .parts import repolish
+
+ROW_HEIGHT, HEAD_HEIGHT = 64, 52
 
 
 class QueueBridge(QObject):
@@ -44,9 +48,9 @@ def status_text(job: Job) -> str:
     if job.state is JobState.PAUSED:
         return join_parts([job.state.label, f"{job.progress:.0%}"])
     if job.state is JobState.FAILED:
-        return tr(
-            "Failed: {error}",
-            error=job.error.splitlines()[-1] if job.error else tr("unknown error"))
+        return reason(job)
+    if job.state is JobState.QUEUED:
+        return tr("Waiting")
     if job.state is JobState.DONE and job.output:
         name, folder = isolate(job.output.name), job.output.parent.name
         saved = tr("Saved as {name} in {folder}", name=name,
@@ -55,21 +59,59 @@ def status_text(job: Job) -> str:
     return job.state.label
 
 
-def details_box(job: Job, parent: Optional[QWidget] = None) -> QMessageBox:
-    """A box telling what went wrong with a failed export and where the log is (not shown yet)."""
-    box = QMessageBox(
-        QMessageBox.Icon.Warning, tr("Export failed"),
-        tr("{title} couldn't be exported.", title=job.title), QMessageBox.StandardButton.Close,
-        parent)
-    box.setInformativeText(
-        job.error.strip().splitlines()[-1] if job.error.strip() else tr("The reason isn't known."))
-    box.setDetailedText(
+def reason(job: Job) -> str:
+    """Why an export failed, in words that help. (Details has the rest.)"""
+    missing = next(
+        (clip for clip in [job.source, *(c.path for c in job.clips)] if not clip.is_file()), None)
+    if missing is not None:
+        return tr(
+            "{name} isn't where it was. Put it back, then press Try again.",
+            name=isolate(missing.name))
+    if job.output_dir is not None and not job.output_dir.is_dir():
+        return tr("The folder it is saved in isn't there. Choose another one, then try again.")
+    text = job.error.lower()
+    for signs, words in REASONS:
+        if any(sign in text for sign in signs):
+            return tr(words)
+    lines = [line for line in job.error.strip().splitlines() if line.strip()]
+    if not lines:
+        return tr("It didn't work, and the reason isn't known.")
+    start = tr("Unexpected error: {error}", error="")
+    return lines[-1].removeprefix(start).strip()
+
+
+# What ffmpeg or Windows say when something common is wrong, and what to tell the user.
+REASONS = (
+    (
+        ("no space left", "disk is full", "disk full", "errno 28", "winerror 112"),
+        N_("The disk is full. Make room, then press Try again.")), (
+            ("permission denied", "access is denied", "errno 13", "winerror 5"),
+            N_("Windows doesn't let the app write there. Choose another folder in Settings.")), (
+                ("no such file or directory", "errno 2]", "winerror 2]", "winerror 3]"),
+                N_("A file this video needs is missing. Details says which.")))
+
+
+def details_box(job: Job, parent: Optional[QWidget] = None) -> Dialog:
+    """A window with what went wrong with a failed export and where the log is (not shown yet)."""
+    window = Dialog(
+        tr("{name} wasn't exported", name=isolate(job.title)), parent, reason(job), 560, APP_NAME)
+    text = QPlainTextEdit(
         f"{job.error.strip() or tr('No further details.')}\n\n" + tr(
             "The log file, which has the full ffmpeg command and output, is here:\n{path}",
             path=diagnostics.log_path()))
-    box.addButton(tr("Open the log folder"), QMessageBox.ButtonRole.ActionRole).clicked.connect(
+    text.setReadOnly(True)
+    text.setMinimumHeight(160)
+    text.setAccessibleName(tr("Details"))
+    window.body.addWidget(text, 1)
+    window.details = text
+    folder = window.log_button = QPushButton(tr("Open the log folder"))
+    folder.setMinimumHeight(36)
+    folder.setAutoDefault(False)
+    folder.clicked.connect(
         lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(diagnostics.log_path().parent))))
-    return box
+    window.foot(tr("Close"), cancel="").clicked.connect(window.accept)
+    window.foot_row.insertWidget(window.foot_row.count() - 1, folder)
+    return window
 
 
 def show_in_folder(path: Path) -> None:
@@ -80,7 +122,38 @@ def show_in_folder(path: Path) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
 
+class Elided(QLabel):
+    """A line that is shortened with dots when it doesn't fit: in the middle, so that the start
+    of a file's name and its ending both stay, or at the end."""
+
+    def __init__(self, name: str = "", middle: bool = False, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName(name)
+        mode = Qt.TextElideMode
+        self._mode = mode.ElideMiddle if middle else mode.ElideRight
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.setFont(self.font())
+        words = self.fontMetrics().elidedText(self.text(), self._mode, self.width())
+        painter.drawText(self.rect(), self.alignment() | Qt.AlignmentFlag.AlignVCenter, words)
+
+
+# What a row starts with: its picture and the color of it.
+SIGNS = {
+    JobState.QUEUED: ("minus", "faint"),
+    JobState.RUNNING: ("export", "accent"),
+    JobState.PAUSED: ("pause", "muted"),
+    JobState.DONE: ("check", "success"),
+    JobState.FAILED: ("warning", "danger"),
+    JobState.CANCELLED: ("close", "faint")
+}
+
+
 class JobRow(QFrame):
+    """One export: what it is and how it goes, on two lines, and what can be done with it."""
     cancelRequested = Signal(int)
     detailsRequested = Signal(int)
     pauseRequested = Signal()
@@ -89,72 +162,74 @@ class JobRow(QFrame):
     def __init__(self, job: Job, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.job_id = job.id
+        self.setObjectName("jobRow")
+        self.setFixedHeight(ROW_HEIGHT)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setContentsMargins(16, 0, 16, 0)
+        layout.setSpacing(12)
+        self.sign = QLabel()
+        self.sign.setFixedSize(20, 20)
+        layout.addWidget(self.sign)
         text = QVBoxLayout()
-        self.status = QLabel()
-        self.status.setObjectName("muted")
         text.setSpacing(2)
-        self.title = QLabel(join_parts([job.title, job.summary], "  ·  "))
-        self.title.setToolTip(self.title.text())
+        self.title = Elided("cardTitle", middle=True)
+        self.title.setText(isolate(job.title))
+        self.title.setToolTip(join_parts([job.title, job.summary]))
+        self.status = Elided("muted")
+        text.addStretch(1)
         for label in (self.title, self.status):
-            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        if i18n.is_rtl():
-            # A title that starts with Latin letters and a status in Arabic must line up on the
-            # same edge.
-            side = (
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
-                | Qt.AlignmentFlag.AlignVCenter)
-            self.title.setAlignment(side)
-            self.status.setAlignment(side)
-        text.addWidget(self.title)
-        text.addWidget(self.status)
-        layout.addLayout(text, 3)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setFixedHeight(6)
-        layout.addWidget(self.bar, 2)
+            if i18n.is_rtl():
+                # A title that starts with Latin letters and a status in Arabic must line up on
+                # the same edge.
+                label.setAlignment(
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute
+                    | Qt.AlignmentFlag.AlignVCenter)
+            text.addWidget(label)
+        text.addStretch(1)
+        layout.addLayout(text, 1)
         self.details_button = QPushButton(tr("Details"))
         self.details_button.setToolTip(tr("See what went wrong and where the log is"))
         self.details_button.clicked.connect(lambda: self.detailsRequested.emit(self.job_id))
         self.retry_button = QPushButton(tr("Try again"))
         self.retry_button.clicked.connect(lambda: self.retryRequested.emit(self.job_id))
-        self.open_button = QToolButton()
-        self.open_button.setIcon(icons.icon("open"))
-        self.open_button.setToolTip(tr("Show in folder"))
+        self.open_button = QPushButton(tr("Show in folder"))
         self.open_button.clicked.connect(self._open)
         self.pause_button = QToolButton()
         self.pause_button.clicked.connect(self.pauseRequested)
         self.cancel_button = QToolButton()
+        self.cancel_button.setProperty("iconName", "close")
         self.cancel_button.setIcon(icons.icon("close"))
         self.cancel_button.setToolTip(tr("Cancel"))
         self.cancel_button.clicked.connect(lambda: self.cancelRequested.emit(self.job_id))
-        # The buttons sit in a box of one fixed width, so the progress bars of all rows start and
-        # end in the same places whether a row shows Details, the folder button, Cancel or nothing.
-        actions = QWidget()
-        actions_row = QHBoxLayout(actions)
-        actions_row.setContentsMargins(0, 0, 0, 0)
-        actions_row.setSpacing(4)
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
         for button in (self.retry_button, self.details_button, self.open_button, self.pause_button,
                        self.cancel_button):
-            actions_row.addWidget(button)
-        actions_row.addStretch(1)
-        actions.setFixedWidth(
-            max(
-                self.details_button.sizeHint().width() + self.retry_button.sizeHint().width() + 4,
-                self.open_button.sizeHint().width() + self.cancel_button.sizeHint().width() + 4))
-        layout.addWidget(actions)
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        # How far it is: a thin line along the bottom, only while there is something to wait for.
+        self.bar = QProgressBar(self)
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        self.bar.setObjectName("thin")
         self.output: Optional[Path] = None
         self.update_job(job)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.bar.setGeometry(16, self.height() - 4, self.width() - 32, 3)
+
     def update_job(self, job: Job) -> None:
         self.bar.setValue(int(job.progress * 1000))
+        self.bar.setVisible(job.state in (JobState.RUNNING, JobState.PAUSED))
+        self.state = job.state
+        self._draw_sign()
         self.status.setText(status_text(job))
-        self.status.setObjectName("error" if job.state is JobState.FAILED else "muted")
-        self.status.style().unpolish(self.status)
-        self.status.style().polish(self.status)
-        if job.state is JobState.FAILED:
-            self.status.setToolTip(job.error)
+        kind = "error" if job.state is JobState.FAILED else "muted"
+        if self.status.objectName() != kind:
+            self.status.setObjectName(kind)
+            repolish(self.status)
+        self.status.setToolTip(job.error if job.state is JobState.FAILED else self.status.text())
         self.output = job.output
         self.details_button.setVisible(job.state is JobState.FAILED)
         self.retry_button.setVisible(job.state is JobState.FAILED)
@@ -169,6 +244,17 @@ class JobRow(QFrame):
             self.pause_button.setToolTip(
                 tr("Resume the whole queue") if paused else tr("Pause the whole queue"))
 
+    def _draw_sign(self) -> None:
+        name, tone = SIGNS[self.state]
+        self.sign.setPixmap(
+            icons.icon(name,
+                       theme.colors()[tone]).pixmap(QSize(20, 20), self.devicePixelRatioF()))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange and hasattr(self, "state"):
+            self._draw_sign()  # another theme
+
     def _open(self) -> None:
         if self.output:
             show_in_folder(self.output)
@@ -182,15 +268,20 @@ class QueuePanel(QFrame):
         self.queue = queue
         self.rows: dict[int, JobRow] = {}
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
-        header = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        head = QWidget()
+        head.setFixedHeight(HEAD_HEIGHT)
+        header = QHBoxLayout(head)
+        header.setContentsMargins(16, 0, 16, 0)
+        header.setSpacing(8)
         title = QLabel(tr("Exports"))
         title.setObjectName("panelTitle")
         self.summary = QLabel(tr("Nothing is exporting."))
         self.summary.setObjectName("muted")
         header.addWidget(title)
         header.addWidget(self.summary, 1)
-        clear = QPushButton(tr("Clear finished"))
+        clear = self.clear_button = QPushButton(tr("Clear finished"))
         clear.clicked.connect(self.clear_finished)
         self.pause_button = QPushButton(tr("Pause"))
         self.pause_button.setToolTip(
@@ -199,7 +290,7 @@ class QueuePanel(QFrame):
                 "from the same point, as long as the app stays open."))
         self.pause_button.setEnabled(False)
         self.pause_button.clicked.connect(self.toggle_pause)
-        cancel_all = QPushButton(tr("Cancel all"))
+        cancel_all = self.cancel_button = QPushButton(tr("Cancel all"))
         cancel_all.clicked.connect(self.queue.cancel_all)
         self.retry_button = QPushButton()
         self.retry_button.clicked.connect(self._retry_all)
@@ -208,7 +299,7 @@ class QueuePanel(QFrame):
         header.addWidget(self.pause_button)
         header.addWidget(clear)
         header.addWidget(cancel_all)
-        layout.addLayout(header)
+        layout.addWidget(head)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -216,7 +307,7 @@ class QueuePanel(QFrame):
         holder = QWidget()
         self.list_layout = QVBoxLayout(holder)
         self.list_layout.setContentsMargins(0, 0, 0, 0)
-        self.list_layout.setSpacing(2)
+        self.list_layout.setSpacing(0)
         self.list_layout.addStretch(1)
         scroll.setWidget(holder)
         layout.addWidget(scroll, 1)
@@ -245,9 +336,7 @@ class QueuePanel(QFrame):
 
     def wanted_height(self) -> int:
         """High enough for what is in the list, up to seven rows."""
-        rows = list(self.rows.values())
-        each = max((row.sizeHint().height() for row in rows), default=40) + 2
-        return 76 + each * min(max(len(rows), 1), 7)
+        return HEAD_HEIGHT + ROW_HEIGHT * min(max(len(self.rows), 1), 7) + 10
 
     def toggle_pause(self) -> None:
         if self.queue.paused:
@@ -275,7 +364,9 @@ class QueuePanel(QFrame):
     def show_details(self, job_id: int) -> None:
         job = next((j for j in self.queue.jobs if j.id == job_id), None)
         if job is not None:
-            details_box(job, self).exec()
+            window = details_box(job, self)
+            window.exec()
+            window.deleteLater()
 
     def clear_finished(self) -> None:
         for job in self.queue.clear_finished():
@@ -292,6 +383,10 @@ class QueuePanel(QFrame):
         paused = self.queue.paused
         self.pause_button.setText(tr("Resume") if paused else tr("Pause"))
         self.pause_button.setEnabled(self.queue.busy)
+        # Only what there is something to do for.
+        self.pause_button.setVisible(self.queue.busy)
+        self.cancel_button.setVisible(self.queue.busy)
+        self.clear_button.setVisible(any(j.state.finished for j in jobs))
         if not jobs:
             self.summary.setText(tr("Nothing is exporting."))
             return

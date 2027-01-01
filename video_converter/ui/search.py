@@ -59,7 +59,6 @@ class SearchWindow(QDialog):
         self.box.installEventFilter(self)
         column.addWidget(self.box)
         self.list = QListWidget()
-        self.list.setFixedHeight(340)
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.itemClicked.connect(lambda _item: self.accept())
         column.addWidget(self.list)
@@ -74,10 +73,14 @@ class SearchWindow(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, n)
             self.list.addItem(item)
         if not found:
-            item = QListWidgetItem(tr("Nothing with that name"))
+            item = QListWidgetItem(tr("Nothing found. Try another word, like “trim” or “music”."))
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list.addItem(item)
         self.list.setCurrentRow(0)
+        # As high as what was found, up to nine lines.
+        line = max(self.list.sizeHintForRow(0), 20)
+        self.list.setFixedHeight(line * min(self.list.count(), 9) + 4)
+        self.adjustSize()
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.box and event.type() == QEvent.Type.KeyPress:

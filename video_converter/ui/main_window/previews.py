@@ -44,7 +44,7 @@ class PreviewsMixin:
         while the file's details are still being read or while its copy is made (the first picture
         is shown meanwhile), otherwise the file itself."""
         copy = self._preview_copy(item)
-        if item.loading:
+        if item.loading or item.error:
             self.player.load(None)
         elif item.info is not None and item.info.still:
             self.player.load(None)

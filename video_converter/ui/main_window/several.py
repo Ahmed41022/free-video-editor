@@ -96,8 +96,9 @@ class SeveralMixin:
         return result
 
     def _selection_changed(self) -> None:
-        count = len(self.selected_items())
-        self.scope_bar.setVisible(count > 1 and not self.whole)
+        count = sum(not item.error for item in self.selected_items())
+        broken = self.current is not None and bool(self.current.error)
+        self.scope_bar.setVisible(count > 1 and not self.whole and not broken)
         if count > 1:
             self.scope_label.setText(ntr(count, "Changing {n} file", "Changing {n} files"))
             self.scope_label.setToolTip(
@@ -106,7 +107,8 @@ class SeveralMixin:
                     "of them. Cuts, hidden areas, captions and recordings are only for the file "
                     "on screen."))
         self._show_mixed()
-        self.select_all_button.setVisible(len(self.items) > 1 and count < len(self.items))
+        self.select_all_button.setVisible(
+            len(self.items) > 1 and len(self.selected_items()) < len(self.items))
         self.media_list.viewport().update()
 
     def _show_mixed(self) -> None:

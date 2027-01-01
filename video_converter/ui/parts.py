@@ -9,8 +9,8 @@ from typing import Callable, Optional
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QPushButton, QSizePolicy,
-    QStatusBar, QToolButton, QWidget,
+    QApplication, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QPushButton,
+    QSizePolicy, QStatusBar, QToolButton, QWidget,
 )
 
 from . import icons, theme
@@ -45,6 +45,11 @@ class Flow(QLayout):
         self._items: list[QLayoutItem] = []
         self._gap, self._centered = spacing, centered
         self.setContentsMargins(0, 0, 0, 0)
+
+    def set_gap(self, gap: int) -> None:
+        if gap != self._gap:
+            self._gap = gap
+            self.invalidate()
 
     def addItem(self, item: QLayoutItem) -> None:
         self._items.append(item)
@@ -234,10 +239,13 @@ class Messages(QStatusBar):
             room = QRect(corner, self.picture.size())
         else:
             room = self.over.rect()
-        extra = 30 + (self.button.sizeHint().width() + 8 if self._do is not None else 0)
+        edge = 10 if self._do is not None else 16
+        rtl = self.toast.isRightToLeft()  # (Qt doesn't mirror margins)
+        self.toast.layout().setContentsMargins(edge if rtl else 16, 8, 16 if rtl else edge, 8)
+        extra = 16 + edge + 4 + (self.button.sizeHint().width() + 8 if self._do is not None else 0)
         widest = max(min(room.width() - 24, 560), 160)
         metrics = self.words.fontMetrics()
-        width = min(metrics.horizontalAdvance(self.words.text()) + extra + 14, widest)
+        width = min(metrics.horizontalAdvance(self.words.text()) + extra, widest)
         high = self.words.heightForWidth(width - extra)
         button = self.button.sizeHint().height() if self._do is not None else 0
         self.toast.setFixedSize(width, max(high, metrics.height(), button) + 20)
@@ -274,6 +282,15 @@ def repolish(widget: QWidget) -> None:
     widget.style().unpolish(widget)
     widget.style().polish(widget)
     widget.update()
+
+
+class SpinBox(QDoubleSpinBox):
+    """A box for a number, with room before it. (The style's padding doesn't reach the number
+    once the arrows have a look of their own.)"""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.lineEdit().setTextMargins(8, 0, 4, 0)
 
 
 def color(name: str) -> str:

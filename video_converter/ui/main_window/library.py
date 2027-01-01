@@ -9,7 +9,7 @@ from typing import Optional
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QImage, QImageReader, QPixmap
-from PySide6.QtWidgets import QFileDialog, QListWidgetItem, QMenu, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QListWidgetItem, QMenu
 
 from ...core import (
     probe_media, AUDIO_EXTENSIONS, PHOTO_EXTENSIONS, PHOTO_LENGTH, VIDEO_EXTENSIONS,
@@ -20,6 +20,7 @@ from ...i18n import isolate, join_parts, ntr, tr
 from ...media import ReadTimeout, extract_thumbnails, extract_waveform, probe_file
 from ...project import OUTPUT_AUDIO
 from ...timing import output_duration, removed_parts
+from .. import dialogs
 from ..folder_dialog import FolderDialog
 from .commands import RemoveFilesCommand
 from .graphics import GPU_SEARCH_DELAY_MS
@@ -128,18 +129,11 @@ class LibraryMixin:
         if not photos or self.one_video:
             return files
         if self.items:
-            box = QMessageBox(
-                QMessageBox.Icon.Question, tr("Photos"),
-                tr("Photos go in one video. Make one video from all your files?"), parent=self)
-            box.setInformativeText(
+            agreed = dialogs.question(
+                self, tr("Make one video from all your files?"),
                 tr(
-                    "They play one after the other. You can go back to separate files at any time."
-                ))
-            yes = box.addButton(tr("One video"), QMessageBox.ButtonRole.AcceptRole)
-            box.addButton(tr("Leave the photos out"), QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            agreed = box.clickedButton() is yes
-            box.deleteLater()
+                    "Photos go in one video. They play one after the other. You can go back to "
+                    "separate files at any time."), tr("One video"), tr("Leave the photos out"))
             if not agreed:
                 return [path for path in files if path not in photos]
         if self.items:
@@ -196,6 +190,12 @@ class LibraryMixin:
             if (item := self._item_at(row)) is not None
         ]
         if entries:
+            self.undo_stack.push(RemoveFilesCommand(self, entries, tr("Remove from list")))
+
+    def remove_current(self) -> None:
+        """Take only the file on screen out of the list, whatever else is selected."""
+        if self.current in self.items:
+            entries = [(self.items.index(self.current), self.current)]
             self.undo_stack.push(RemoveFilesCommand(self, entries, tr("Remove from list")))
 
     def take_items(self, items: list[MediaItem]) -> None:
@@ -305,8 +305,10 @@ class LibraryMixin:
             words.append(tr("trimmed"))
         if edit.speed != 1.0 or edit.speeds:
             words.append(tr("speed"))
-        if edit.texts or edit.subtitles.file:
+        if edit.texts:
             words.append(tr("text"))
+        if edit.subtitles.file:
+            words.append(tr("captions"))
         if edit.logo.file:
             words.append(tr("logo"))
         if (edit.volume or edit.normalize or edit.music or edit.voices or edit.sound_shift
@@ -315,7 +317,7 @@ class LibraryMixin:
         if edit.zoom > 1.0 and edit.crops and info.has_video:
             words.append(tr("zoomed"))
         if edit.hides:
-            words.append(tr("hidden"))
+            words.append(tr("area hidden"))
         if edit.mute:
             words.append(tr("no sound"))
         if words:

@@ -7,8 +7,7 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider,
-    QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from ...core import format_time
@@ -18,7 +17,9 @@ from ...sound import VOLUME_MAX, VOLUME_MIN
 from ...timing import normalize_speeds
 from ...video.hide import HIDE_MODES, MAX_HIDES
 from ...voiceover import SHIFT_RANGE
-from ..parts import faint, icon_button
+from .. import icons, theme
+from ..parts import SpinBox, faint, icon_button, repolish
+from ..slider import Slider
 from .widgets import _db_text
 
 PART_SPEEDS = (0.25, 0.5, 0.75, 1.5, 2.0, 3.0, 4.0)
@@ -89,7 +90,7 @@ class HidePanel(Rows):
                 "Cover a face, a name or a number plate. The box stays in one place: if what it "
                 "hides moves, make the box bigger or add more."))
         self.column.addWidget(self.hint)
-        self.add_button = QPushButton(tr("Hide something"))
+        self.add_button = QPushButton(tr("Add a box"))
         self.add_button.setProperty("iconName", "hide")
         self.add_button.clicked.connect(self.addRequested)
         self.column.addWidget(self.add_button)
@@ -103,7 +104,7 @@ class HidePanel(Rows):
         card, column = _card()
         column.addLayout(
             _head(
-                tr("Area {n}", n=n + 1), tr("Show this part of the picture again"),
+                tr("Box {n}", n=n + 1), tr("Show this part of the picture again"),
                 lambda: self.change(lambda s: s.edit.hides.pop(n), tr("Stop hiding"))))
         mode = QComboBox()
         for key, name in HIDE_MODES.items():
@@ -126,8 +127,9 @@ class HidePanel(Rows):
             button.clicked.connect(lambda _=False, which=which: self.timeRequested.emit(n, which))
             line.addWidget(button)
         column.addLayout(line)
-        show = QPushButton(tr("Show it on the picture"))
+        show = QPushButton(tr("Go to it"))
         show.setObjectName("link")
+        show.setProperty("start", True)
         show.clicked.connect(lambda: self.picked.emit(n))
         column.addWidget(show, 0, Qt.AlignmentFlag.AlignLeft)
         return card
@@ -179,6 +181,7 @@ class SpeedPanel(Rows):
 class VoicePanel(Rows):
     """Recording your voice over the video."""
     recordRequested = Signal()
+    recordingChanged = Signal(bool, str)  # whether it runs (or is about to), what to say of it
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -186,6 +189,7 @@ class VoicePanel(Rows):
         self.record_button.setProperty("iconName", "mic")
         self.record_button.setToolTip(
             tr("The video plays from the playhead, silently, while you speak"))
+        self.record_button.setMinimumHeight(40)
         self.record_button.clicked.connect(self.recordRequested)
         self.column.addWidget(self.record_button)
         self.device_box = QComboBox()
@@ -193,6 +197,7 @@ class VoicePanel(Rows):
         self.device_box.setAccessibleName(tr("Microphone"))
         self.column.addWidget(self.device_box)
         self.status = faint()
+        self.status.setObjectName("recording")
         self.column.addWidget(self.status)
         self.duck_box = QCheckBox(tr("Lower the video's sound while you speak"))
         self.duck_box.toggled.connect(self._duck)
@@ -204,10 +209,18 @@ class VoicePanel(Rows):
             self.change(lambda s: setattr(s.edit, "voice_duck", on), tr("Lower the sound"))
 
     def set_recording(self, on: bool, text: str = "") -> None:
-        self.record_button.setText(tr("Stop") if on else tr("Record your voice"))
-        self.record_button.setObjectName("danger" if on else "")
-        self.record_button.style().unpolish(self.record_button)
-        self.record_button.style().polish(self.record_button)
+        self.record_button.setText(tr("Stop recording") if on else tr("Record your voice"))
+        name = "dangerFill" if on else ""
+        if self.record_button.objectName() != name:
+            self.record_button.setObjectName(name)
+            self.record_button.setProperty("iconName", "stop" if on else "mic")
+            tone = theme.colors()["window"] if on else None
+            self.record_button.setIcon(
+                icons.beside_text("stop" if on else "mic", tone, self.isRightToLeft()))
+            repolish(self.record_button)
+            self.status.setProperty("on", on)
+            repolish(self.status)
+        self.recordingChanged.emit(on, text)
         self.device_box.setEnabled(not on)
         self.status.setText(text)
         self.status.setVisible(bool(text))
@@ -229,7 +242,7 @@ class VoicePanel(Rows):
         line = QHBoxLayout()
         start = QLabel(tr("Starts at"))
         start.setObjectName("muted")
-        at = QDoubleSpinBox()
+        at = SpinBox()
         at.setRange(0.0, 36000.0)
         at.setDecimals(1)
         at.setSuffix(" s")
@@ -244,7 +257,7 @@ class VoicePanel(Rows):
         line.addWidget(at, 1)
         column.addLayout(line)
         line = QHBoxLayout()
-        slider = QSlider(Qt.Orientation.Horizontal)
+        slider = Slider(0)
         slider.setRange(round(VOLUME_MIN), round(VOLUME_MAX))
         slider.setValue(round(clip.volume))
         slider.setAccessibleName(tr("Volume"))
@@ -277,7 +290,7 @@ class TracksPanel(Rows):
         line = QHBoxLayout()
         label = QLabel(tr("Move the sound"))
         label.setObjectName("muted")
-        self.shift_box = QDoubleSpinBox()
+        self.shift_box = SpinBox()
         self.shift_box.setRange(*SHIFT_RANGE)
         self.shift_box.setSingleStep(0.05)
         self.shift_box.setDecimals(2)
@@ -287,6 +300,7 @@ class TracksPanel(Rows):
         self.shift_box.setToolTip(
             tr("For sound that is out of step: below 0 plays it earlier, above 0 later"))
         self.shift_box.valueChanged.connect(self._shift)
+        self.shift_label = label
         line.addWidget(label)
         line.addWidget(self.shift_box, 1)
         self.column.addLayout(line)
@@ -302,8 +316,11 @@ class TracksPanel(Rows):
             self.change(
                 lambda s: setattr(s.edit, "sound_shift", round(value, 2)), tr("Move the sound"))
 
-    def set_available(self, count: int) -> None:
-        """How many sound tracks the file has."""
+    def set_available(self, count: int, picture: bool = True) -> None:
+        """How many sound tracks the file has, and whether there is a picture they could be out
+        of step with."""
+        for widget in (self.shift_label, self.shift_box, self.heard):
+            widget.setVisible(picture)
         if count != self.available:
             self.available = count
             for box in self.boxes:

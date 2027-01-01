@@ -5,16 +5,17 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QPoint, QTimer
-from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QMenu
 
 from ...core import format_time
-from ...i18n import ntr, tr, trc
+from ...i18n import isolate, ntr, tr, trc
 from ...project import OUTPUT_AUDIO, ClipSettings
 from ...timing import (
     MIN_PART, cut_range, normalize_speeds, part_index, remove_part_at, removed_parts,
     restore_part_at, split_at,
 )
 from ...video.hide import MAX_HIDES, SMALLEST_AREA, HideArea
+from .. import dialogs
 from ..inspector.extras import PART_SPEEDS
 from ..silence_dialog import SilenceDialog
 from .commands import SettingsCommand
@@ -262,9 +263,8 @@ class EditingMixin:
             return
         menu = QMenu(self)
         for rate in PART_SPEEDS:
-            name = tr("{rate}× slower",
-                      rate=f"{1 / rate:g}") if rate < 1 and not (1 / rate) % 1 else f"{rate:g}×"
-            menu.addAction(name, lambda rate=rate: self.set_part_speed(mark, rate))
+            menu.addAction(
+                isolate(f"{rate:g}×"), lambda rate=rate: self.set_part_speed(mark, rate))
         if any(a < mark[1] and b > mark[0] for a, b, _ in self.current.settings.edit.speeds):
             menu.addSeparator()
             menu.addAction(tr("Normal speed"), lambda: self.set_part_speed(mark, 1.0))
@@ -406,15 +406,14 @@ class EditingMixin:
         if settings is None:
             return
         parent = self.export_window or self
-        name, ok = QInputDialog.getText(
-            parent, tr("Save as my own"), tr("Name for these options:"))
+        name, ok = dialogs.ask_text(
+            parent, tr("Save these options"), tr("Save"),
+            hint=tr("They get a button of their own in the Export window."))
         name = name.strip()
         if ok and name:
-            if name in self.user_presets and QMessageBox.question(
-                    parent, tr("Save as my own"), tr(
-                        "You already have one called “{name}”. Replace it?",
-                        name=name), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            if name in self.user_presets and not dialogs.question(
+                    parent, tr("Replace “{name}”?", name=isolate(name)),
+                    tr("You already have options with this name."), tr("Replace")):
                 return
             self.user_presets[name] = settings.to_dict()
             self._save_preferences()

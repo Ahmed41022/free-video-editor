@@ -128,7 +128,8 @@ class HomeMixin:
     def _update_title(self) -> None:
         name = "" if self.at_home else self.work_name()
         metrics = self.title_button.fontMetrics()
-        self.title_button.setText(metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, 260))
+        self.title_button.setText(
+            metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, self._name_room))
         self.title_button.setVisible(bool(name))
         parts = [name] if name else []
         self.setWindowTitle(" · ".join([*parts, f"{APP_NAME} {__version__}"]))
@@ -166,7 +167,7 @@ class HomeMixin:
             self.show_tool("shape")
             self.statusBar().showMessage(
                 tr("Drag the box over what should be in the picture."), 6000)
-        elif key == "captions":
+        elif key == "captions" and item.info.has_video:
             self.show_tool("captions")
         elif key == "cut":
             self.show_tool("")

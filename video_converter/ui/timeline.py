@@ -133,6 +133,7 @@ class Timeline(QWidget):
         self.setLayoutDirection(
             Qt.LayoutDirection.LeftToRight)  # time runs left to right in every language
         self.duration = 0.0
+        self.sound_only = False  # no pictures: the sound gets their room
         self.position = 0.0
         self.start: Optional[float] = None
         self.end: Optional[float] = None
@@ -359,6 +360,8 @@ class Timeline(QWidget):
         lanes = sum(bool(x) for x in (self.text_spans, self.hide_spans, self.voice_spans))
         below = lanes * (LANE_H + 2) + 6 + (SCROLL_H if not self.scroll.isHidden() else 0)
         room = max(min(self.height() - RULER_H - below, 190) - THUMBS_H - WAVE_H, 0)
+        if self.sound_only:
+            return 0.0, THUMBS_H + WAVE_H + room
         return THUMBS_H + room * 0.62, WAVE_H + room * 0.38
 
     def _x(self, t: float) -> float:
@@ -585,9 +588,6 @@ class Timeline(QWidget):
         p.fillRect(self.rect(), QColor(c["panel"]))
         p.setPen(QColor(c["muted"]))
         if self.duration <= 0:
-            p.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter,
-                tr("The timeline appears when you select a video"))
             return
         thumbs_h, wave_h = self._heights()
         top, bottom = float(RULER_H), RULER_H + thumbs_h + wave_h
@@ -811,7 +811,7 @@ class Timeline(QWidget):
             return
         p.setPen(Qt.PenStyle.NoPen)
         for x, side in ((in_x, -1), (out_x, 1)):
-            p.setBrush(QColor(c["warning"]))
+            p.setBrush(QColor(c["trim"]))
             handle = QRectF(x - HANDLE_W if side < 0 else x, top, HANDLE_W, bottom - top)
             p.drawRoundedRect(handle, 4, 4)
             p.setBrush(QColor(c["panel"]))

@@ -183,7 +183,7 @@ class JobTile(QPushButton):
 
     def __init__(self, key: str, icon: str, name: str, hint: str):
         super().__init__()
-        self.key = key
+        self.key, self._does = key, tr(hint)
         self.setObjectName("job")
         self.setAccessibleName(tr(name))
         self.setAccessibleDescription(f"{tr(hint)}. {tr('Choose one, then your files.')}")
@@ -228,5 +228,6 @@ class JobTile(QPushButton):
     def set_over(self, over: bool) -> None:
         """Files are being dragged over it."""
         if bool(self.property("over")) != over:
+            self.hint.set_plain(tr("Let go to start") if over else self._does)
             self.setProperty("over", over)
             repolish(self)

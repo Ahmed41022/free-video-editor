@@ -50,7 +50,7 @@ class VoiceMixin:
             box.clear()
             for device in devices:
                 name = device.description()
-                box.addItem(name if len(name) <= 32 else name[:31] + "…", device)
+                box.addItem(name, device)
                 box.setItemData(box.count() - 1, name, Qt.ItemDataRole.ToolTipRole)
             default = chosen or QMediaDevices.defaultAudioInput().description()
             box.setCurrentIndex(max(box.findData(default, Qt.ItemDataRole.ToolTipRole), 0))
@@ -59,6 +59,22 @@ class VoiceMixin:
             self.recorder is not None, "" if devices else
             tr("No microphone found. Plug one in, or allow it in Windows' privacy settings."))
         self.inspector.voices.record_button.setEnabled(bool(devices) or self.recorder is not None)
+
+    def _recording_shown(self, on: bool, text: str) -> None:
+        """Say on the picture that it records, and keep the cuts as they are meanwhile."""
+        self.view.set_note(text if on else "")
+        self.edit_row.setEnabled(not on and not self.whole)
+        # Moving the playhead or cutting would put the recording in another place.
+        for widget in (self.timeline, self.back_button, self.forward_button):
+            widget.setEnabled(not on)
+        self.undo_action.setEnabled(not on and self.undo_stack.canUndo())
+        self.redo_action.setEnabled(not on and self.undo_stack.canRedo())
+        self._sync_undo()
+
+    @property
+    def recording(self) -> bool:
+        """Whether the microphone is open, or about to be."""
+        return self.recorder is not None or self._countdown.isActive()
 
     def _recordings_folder(self) -> Path:
         """Kept with the saved work, because the work needs them."""

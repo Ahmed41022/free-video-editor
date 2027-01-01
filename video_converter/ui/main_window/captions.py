@@ -4,17 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QMessageBox
-
-from ... import APP_NAME
 from ...autocaptions import captions_file_for, save_captions, save_captions_anywhere
 from ...captions import (
-    TextItem, encode_srt, parse_cues, read_text_with_encoding, srt_cue_text, subtitle_kind,
+    encode_srt, parse_cues, read_text_with_encoding, srt_cue_text, subtitle_kind,
 )
 from ...core import ConversionError
 from ...i18n import isolate, ntr, tr
 from ...project import OUTPUT_VIDEO
+from .. import dialogs
 from ..auto_captions_dialog import AutoCaptionsDialog
+from ..caption_paint import Caption
 from ..captions_editor import CaptionsEditor
 from .commands import CaptionsFileCommand, SettingsCommand
 from .items import MediaItem
@@ -50,7 +49,7 @@ class CaptionsMixin:
             # another folder does.
             path, moved = save_captions_anywhere(outcome.cues, item.path, save=save_captions)
         except ConversionError as exc:
-            QMessageBox.warning(self, APP_NAME, str(exc))
+            dialogs.tell(self, tr("Couldn't save the captions"), str(exc))
             return
         new = item.settings.copy()
         new.edit.subtitles.file = str(path)
@@ -81,9 +80,9 @@ class CaptionsMixin:
             text, _encoding = read_text_with_encoding(path)
             cues = parse_cues(text, subtitle_kind(path, text))
         except OSError:
-            self.statusBar().showMessage(tr("The subtitle file can't be read."), 4000)
+            self.statusBar().showMessage(tr("The caption file can't be read."), 4000)
             return
-        dialog = CaptionsEditor(cues, self)
+        dialog = CaptionsEditor(cues, self, position=lambda: self.player.position)
         dialog.cueChosen.connect(lambda cue: self.player.seek(cue.start + 0.01))
         dialog.playRequested.connect(lambda cue: self.player.play_range(cue.start, cue.end))
         # times past the end are refused
@@ -107,9 +106,7 @@ class CaptionsMixin:
                 new_path = captions_file_for(path)
                 new_path.write_bytes(data)
             except OSError as exc:
-                QMessageBox.warning(
-                    self, APP_NAME,
-                    tr("Couldn't save the captions: {reason}", reason=exc.strerror or exc))
+                dialogs.tell(self, tr("Couldn't save the captions"), str(exc.strerror or exc))
                 return
             new = item.settings.copy()
             new.edit.subtitles.file = str(new_path)
@@ -146,13 +143,7 @@ class CaptionsMixin:
             t, style = self.player.position, item.settings.edit.subtitles
             cue = next((c for c in self._cues(item) if c.start <= t < c.end), None)
             if cue is not None:
-                caption = TextItem(
-                    text=srt_cue_text(cue.text), font=style.font, size=style.size,
-                    color=style.color, outline_color=style.outline_color, outline=style.outline,
-                    bold=style.bold, y={
-                        "top": 0.07,
-                        "middle": 0.5
-                    }.get(style.position, 0.92))
+                caption = Caption(srt_cue_text(cue.text), style)
         self.view.set_caption(caption)
 
     def captions_file_changed(self, item: MediaItem) -> None:

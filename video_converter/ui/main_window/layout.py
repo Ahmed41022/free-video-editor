@@ -6,17 +6,17 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QFont, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
-    QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy,
+    QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ... import APP_NAME
 from ...i18n import N_, tr, trc
 from .. import icons
 from ..inspector import Inspector
-from ..parts import Messages, icon_button, repolish, segments, tool_button
+from ..parts import (Messages, SpinBox, icon_button, lead, repolish, segments, tool_button, )
 from ..player import VideoView
-from ..queue_panel import QueuePanel
+from ..queue_panel import QueuePanel, show_in_folder
 from ..timeline import Timeline
 from .items import MediaList
 
@@ -41,6 +41,8 @@ TOOLS = (
 
 class LayoutMixin:
     """The window's widgets."""
+
+    _name_room = 260  # pixels for the name of the work in the top bar
 
     def _build(self) -> None:
         self._make_actions()
@@ -140,12 +142,27 @@ class LayoutMixin:
     def _build_top_bar(self) -> QWidget:
         bar = self.top_bar = QWidget()
         bar.setFixedHeight(52)
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(10, 0, 12, 0)
+        whole = QHBoxLayout(bar)
+        whole.setContentsMargins(10, 0, 12, 0)
+        whole.setSpacing(6)
+        # What is at either side gets the same room, so that the search stays in the middle.
+        self.bar_start, self.bar_end = QWidget(), QWidget()
+        row = QHBoxLayout(self.bar_start)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         self.menu_button = icon_button("menu", tr("Menu"))
         self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         row.addWidget(self.menu_button)
+        self.undo_button, self.redo_button = icon_button("undo", ""), icon_button("redo", "")
+        for button, act in ((self.undo_button, self.undo_action), (self.redo_button,
+                                                                   self.redo_action)):
+            button.setAutoRaise(True)
+            button.clicked.connect(act.trigger)
+            row.addWidget(button)
+        for signal in (self.undo_stack.canUndoChanged, self.undo_stack.canRedoChanged,
+                       self.undo_stack.undoTextChanged, self.undo_stack.redoTextChanged):
+            signal.connect(self._sync_undo)
+        self._sync_undo()
         self.title_button = QPushButton()
         self.title_button.setObjectName("quiet")
         font = self.title_button.font()
@@ -157,26 +174,20 @@ class LayoutMixin:
         self.save_label = QLabel()  # "Saving…", then "Saved on this PC"
         self.save_label.setObjectName("muted")
         row.addWidget(self.save_label)
-        row.addSpacing(6)
-        self.undo_button, self.redo_button = icon_button("undo", ""), icon_button("redo", "")
-        for button, act in ((self.undo_button, self.undo_action), (self.redo_button,
-                                                                   self.redo_action)):
-            button.setAutoRaise(True)
-            button.clicked.connect(act.trigger)
-            row.addWidget(button)
-        for signal in (self.undo_stack.canUndoChanged, self.undo_stack.canRedoChanged,
-                       self.undo_stack.undoTextChanged, self.undo_stack.redoTextChanged):
-            signal.connect(self._sync_undo)
-        self._sync_undo()
         row.addStretch(1)
+        whole.addWidget(self.bar_start, 1)
         self.search_button = QPushButton(tr("Find anything") + "    Ctrl+K")
         self.search_button.setProperty("iconName", "search")
         self.search_button.setMinimumWidth(40)
         self.search_button.setAccessibleName(tr("Find anything"))
         self.search_button.setObjectName("search")
         self.search_button.clicked.connect(self.open_search)
-        row.addWidget(self.search_button)
+        whole.addWidget(self.search_button)
+        row = QHBoxLayout(self.bar_end)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
         row.addStretch(1)
+        whole.addWidget(self.bar_end, 1)
         self.update_slot = QHBoxLayout()
         row.addLayout(self.update_slot)
         self.exports_button = QPushButton()
@@ -225,7 +236,8 @@ class LayoutMixin:
         self.select_all_button = QPushButton(tr("Select all"))
         self.select_all_button.setObjectName("link")
         self.select_all_button.clicked.connect(self.select_all_files)
-        head.addWidget(self.files_label, 1)
+        self.files_label.setMinimumHeight(28)  # (the same with and without the button)
+        head.addWidget(lead(self.files_label), 1)
         head.addWidget(self.select_all_button)
         column.addLayout(head)
         self.media_list = MediaList(self._media_item)
@@ -259,7 +271,7 @@ class LayoutMixin:
         row.addStretch(1)
         self.scope_label = QLabel()  # "Changing 3 files"
         self.scope_label.setObjectName("notice")
-        self.scope_button = QPushButton(tr("Only this one"))
+        self.scope_button = QPushButton(tr("Change only this one"))
         self.scope_button.setObjectName("link")
         self.scope_button.clicked.connect(self.select_only_current)
         self.scope_bar = QWidget()
@@ -269,8 +281,9 @@ class LayoutMixin:
         scope.addWidget(self.scope_button)
         self.scope_bar.hide()
         row.addWidget(self.scope_bar)
-        self.clip_button = QPushButton(tr("This clip"))
-        self.whole_button = QPushButton(tr("Whole video"))
+        row.addSpacing(12)
+        self.clip_button = QPushButton(tr("Watch this clip"))
+        self.whole_button = QPushButton(tr("Watch all"))
         self.whole_group = QButtonGroup(self)
         for index, button in enumerate((self.clip_button, self.whole_button)):
             button.setCheckable(True)
@@ -326,10 +339,11 @@ class LayoutMixin:
 
     def show_tool(self, tool: str) -> None:
         """Open a tool ("" = none): Shape as a bar under the picture, the others as a panel."""
-        self.tool = tool
+        self.tool, self._tool_aside = tool, ""
         for key, button in self.tool_buttons.items():
             button.setChecked(key == tool)
-        self.shape_bar.setVisible(tool == "shape")
+        self.inspector.window_tool = tool
+        self.shape_bar.setVisible(tool == "shape" and self.current is not None)
         if tool == "sound":
             self._show_microphones()
         self.inspector.show_tool("" if tool == "shape" else tool)
@@ -338,6 +352,31 @@ class LayoutMixin:
         self.view.crop_tool = tool == "shape"
         self.statusBar().clearMessage()
         self._fit_width()
+
+    def _sync_tools(self) -> None:
+        """Only the tools that can do something for the file on screen are on."""
+        item = self.current
+        sound_only = item is not None and item.info is not None and not item.info.has_video
+        if item is None or item.error:
+            able: tuple = ()
+        elif self.whole:
+            able = ("sound", )
+        elif sound_only:
+            able = ("sound", "speed")
+        else:
+            able = tuple(self.tool_buttons)
+        for key, _, _, tip in TOOLS:
+            button = self.tool_buttons[key]
+            button.setEnabled(key in able)
+            button.setToolTip(
+                tr("This file has no picture.") if sound_only and key not in able else tr(tip))
+        # A tool that can't be used now is put aside, and comes back with a file that it suits.
+        if self.tool and self.tool not in able:
+            aside = self.tool
+            self.show_tool("sound" if sound_only and able else "")
+            self._tool_aside = aside
+        elif self._tool_aside in able:
+            self.show_tool(self._tool_aside)
 
     def _fit_width(self) -> None:
         """In a narrow window the open panel takes the place of the files, and buttons whose
@@ -349,16 +388,23 @@ class LayoutMixin:
         self.strip.setVisible(not hide)
         self.search_button.setText("" if narrow else tr("Find anything") + "    Ctrl+K")
         self.search_button.setMinimumWidth(40 if narrow else 300)
+        policy = QSizePolicy.Policy
+        for side in (self.bar_start, self.bar_end):
+            side.setSizePolicy(policy.Preferred if narrow else policy.Ignored, policy.Preferred)
         for button, text in ((self.in_button, tr("Start here")), (self.out_button,
                                                                   tr("End here"))):
             button.setText("" if narrow else text)
             button.setAccessibleName(text)
+        room = 260 if self.width() >= 1400 else 140
+        if room != self._name_room:
+            self._name_room = room
+            self._update_title()
         style = Qt.ToolButtonStyle
         self.compare_button.setToolButtonStyle(
             style.ToolButtonIconOnly if narrow else style.ToolButtonTextBesideIcon)
         for button in (self.mark_speed_button, self.mark_hide_button):
             button.setText("" if narrow else button.accessibleName())
-        self.inspector.name_shapes(self.width() >= ROOMY)
+        self.inspector.name_shapes(self.width() >= ROOMY, narrow)
         compact = self.height() < LOW
         for button in self.tool_buttons.values():
             if bool(button.property("compact")) != compact:
@@ -414,7 +460,7 @@ class LayoutMixin:
         self.more_button = icon_button("more", tr("More for the timeline"))
         self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.photo_label = QLabel(tr("Show this photo for"))
-        self.photo_box = QDoubleSpinBox()
+        self.photo_box = SpinBox()
         self.photo_box.setRange(0.5, 60.0)
         self.photo_box.setDecimals(1)
         self.photo_box.setSuffix(" s")
@@ -564,7 +610,8 @@ class LayoutMixin:
         more.addSeparator()
         self.restore_all_action = more.addAction(
             tr("Put back all cut parts"), lambda: self.cut_at("restore_all"))
-        self.clear_trim_action = more.addAction(tr("Clear the trim"), self.clear_trim)
+        self.clear_trim_action = more.addAction(
+            tr("Bring back the start and end"), self.clear_trim)
         more.aboutToShow.connect(self._sync_more_menu)
         self.more_button.setMenu(more)
 
@@ -630,13 +677,19 @@ class LayoutMixin:
         self.view.overlayEditFinished.connect(self._edit_finished)
         self.inspector.settingsEdited.connect(self._inspector_edited)
         self.inspector.playheadRequested.connect(self.trim_at_playhead)
-        self.inspector.cutRequested.connect(self.cut_at)
-        self.inspector.removeSilencesRequested.connect(self.remove_silences)
-        self.inspector.outputFolderRequested.connect(lambda: self.choose_output_folder())
         self.inspector.hides.addRequested.connect(self.hide_marked)
         self.inspector.hides.timeRequested.connect(self._hide_time)
         self.inspector.hides.picked.connect(self._show_hide)
+        nothing = self.view.nothing
+        nothing.setLayoutDirection(
+            QApplication.layoutDirection())  # (only the picture never turns)
+        nothing.filesRequested.connect(self.choose_files)
+        nothing.folderRequested.connect(self.choose_folder)
+        nothing.removeRequested.connect(self.remove_current)
+        nothing.revealRequested.connect(
+            lambda: show_in_folder(self.current.path) if self.current is not None else None)
         self.inspector.voices.recordRequested.connect(self.toggle_recording)
+        self.inspector.voices.recordingChanged.connect(self._recording_shown)
         self.inspector.autoCaptionsRequested.connect(self.make_captions)
         self.inspector.editCaptionsRequested.connect(self.edit_captions)
         self.inspector.textSelected.connect(self._text_selected)
@@ -665,6 +718,8 @@ class LayoutMixin:
                 continue
             tone = {
                 "danger": "danger",
+                "dangerFill": "window",
+                "primary": "accent_text",
                 "play": "window",
                 "status": "tint_text",
                 "statusBad": "danger"

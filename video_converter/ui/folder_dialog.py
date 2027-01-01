@@ -9,17 +9,19 @@ from typing import Optional
 
 from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
-    QListView, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QFormLayout, QLineEdit, QListView, QPushButton, QVBoxLayout,
+    QWidget,
 )
 
 from ..folders import FolderFiles, NameFilter, find_media
-from ..i18n import isolate, is_rtl, ntr, tr
+from ..i18n import isolate, ntr, tr
+from .dialogs import Dialog
+from .parts import Note, faint
 
 WIDTH = 520
 
 
-class FolderDialog(QDialog):
+class FolderDialog(Dialog):
     """Looks through the folders in the background and lists the files that would be added.
 
     After `accept()`, `files` holds them."""
@@ -29,35 +31,33 @@ class FolderDialog(QDialog):
 
     def __init__(
             self, folders: list[Path], subfolders: bool = False, parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("Add folder"))
-        self.setModal(True)
-        self.resize(WIDTH, 460)
+        names = [isolate(folder.name or str(folder)) for folder in folders]
+        super().__init__(
+            tr("From the folder “{name}”", name=names[0]) if len(names) == 1 else tr(
+                "From {n} folders", n=len(names)), parent, width=WIDTH, bar=tr("Add a folder"))
+        self.title.setToolTip("\n".join(str(folder) for folder in folders))
+        self.resize(WIDTH, 480)
         self.folders = list(folders)
         self.files: list[Path] = []  # the ones that match
         self.found: Optional[list[FolderFiles]] = None  # None while still looking
         self._run = 0
         self._cancel: Optional[threading.Event] = None
 
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
-        names = ", ".join(isolate(folder.name or folder) for folder in self.folders)
-        title = QLabel()
-        title.setObjectName("heading")
-        title.setTextFormat(Qt.TextFormat.PlainText)
-        title.ensurePolished()
-        title.setText(
-            title.fontMetrics().elidedText(names, Qt.TextElideMode.ElideMiddle, WIDTH - 40))
-        title.setToolTip("\n".join(str(folder) for folder in self.folders))
-        # Where the window's text starts, not where a Latin name would.
-        side = Qt.AlignmentFlag.AlignRight if is_rtl() else Qt.AlignmentFlag.AlignLeft
-        title.setAlignment(side | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(title)
-
+        layout = self.body
         self.subfolders_box = QCheckBox(tr("Include files in subfolders"))
         self.subfolders_box.setChecked(subfolders)
         layout.addWidget(self.subfolders_box)
 
+        # Most people want everything: which names is asked only when they say so.
+        self.some_button = QPushButton(tr("Only some names…"))
+        self.some_button.setObjectName("link")
+        self.some_button.setProperty("start", True)
+        self.some_button.setAutoDefault(False)
+        layout.addWidget(self.some_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.name_filters = QWidget()
+        filters = QVBoxLayout(self.name_filters)
+        filters.setContentsMargins(0, 0, 0, 0)
+        filters.setSpacing(8)
         form = QFormLayout()
         form.setHorizontalSpacing(10)
         form.setVerticalSpacing(8)
@@ -70,21 +70,22 @@ class FolderDialog(QDialog):
             edit.setClearButtonEnabled(True)
         form.addRow(tr("Name contains"), self.include_edit)
         form.addRow(tr("Name doesn't contain"), self.exclude_edit)
-        layout.addLayout(form)
-        hint = QLabel(
+        filters.addLayout(form)
+        hint = faint(
             tr(
                 "Put commas between several words; a file needs only one of them to match. "
                 "Use * for any text: {example} finds names that end in {ending}.",
                 example=isolate("*_final"), ending=isolate("_final")))
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        filters.addWidget(hint)
+        self.name_filters.hide()
+        layout.addWidget(self.name_filters)
+        self.some_button.clicked.connect(self._show_filters)
 
-        self.count_label = QLabel()
-        self.count_label.setWordWrap(True)
+        self.count_label = Note()
         layout.addWidget(self.count_label)
         self.names = QStringListModel(self)
         self.list = QListView()
+        self.list.setObjectName("boxed")
         self.list.setModel(self.names)
         self.list.setUniformItemSizes(True)  # stays quick with thousands of files
         self.list.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # they are paths
@@ -95,21 +96,20 @@ class FolderDialog(QDialog):
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         layout.addWidget(self.list, 1)
 
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.add_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancel"))
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        self.add_button = self.foot(tr("Add"))
+        self.add_button.clicked.connect(self.accept)
 
         self.progressed.connect(self._show_progress)
         self.searched.connect(self._show_found)
         self.subfolders_box.toggled.connect(self._search)
         self.include_edit.textChanged.connect(self._refresh)
         self.exclude_edit.textChanged.connect(self._refresh)
-        self.include_edit.setFocus()
         self._search()
+
+    def _show_filters(self) -> None:
+        self.some_button.hide()
+        self.name_filters.show()
+        self.include_edit.setFocus()
 
     @property
     def subfolders(self) -> bool:

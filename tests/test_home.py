@@ -16,9 +16,9 @@ try:
     from PySide6.QtGui import (
         QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QImage, QImageReader,
     )
-    from PySide6.QtWidgets import (
-        QApplication, QDialog, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton,
-    )
+    from PySide6.QtWidgets import (QApplication, QDialog, QLabel, QMenu, QPushButton, )
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -298,6 +298,21 @@ class TitleBarTests(HomeCase):
 
 @unittest.skipUnless(FFMPEG, "needs ffmpeg")
 class HomePageTests(HomeCase):
+
+    def test_the_menu_button_only_has_the_keyboard_when_the_user_went_there(self):
+        window = self.new_window()
+        for page in (window.view, None):
+            if page is None:
+                window.show_home()
+                page = window.home
+            for reason in (Qt.FocusReason.ActiveWindowFocusReason,
+                           Qt.FocusReason.OtherFocusReason):
+                window.menu_button.setFocus(reason)
+                pump(0.1)
+                self.assertIs(QApplication.focusWidget(), page)
+            window.menu_button.setFocus(Qt.FocusReason.BacktabFocusReason)
+            pump(0.1)
+            self.assertIs(QApplication.focusWidget(), window.menu_button)
 
     def test_without_recent_work_the_place_to_drop_files_takes_its_room(self):
         window = self.new_window(load=False, home=True)
@@ -581,18 +596,18 @@ class HideProjectsTests(HomeCase):
         window = self.with_projects(1)
         seen = []
 
-        def question(parent, title, text, *args):
+        def question(parent, title, text, *args, **kwargs):
             seen.append(text)
-            return QMessageBox.StandardButton.No
+            return False
 
         ident = window.projects.list()[0].id
-        with mock.patch.object(QMessageBox, "question", side_effect=question):
+        with mock.patch.object(dialogs, "question", side_effect=question):
             window.delete_project(ident)
         self.assertEqual(len(window.projects.list()), 1)  # answering No keeps it
         self.assertIn("videos are not deleted", seen[0])
-        self.assertIn("removes only the project", seen[0])
+        self.assertIn("removes the work from the app", seen[0])
         self.use_arabic()
-        with mock.patch.object(QMessageBox, "question", side_effect=question):
+        with mock.patch.object(dialogs, "question", side_effect=question):
             window.delete_project(ident)
         self.assertIn("لا تُحذف مقاطع الفيديو", seen[1])
 
@@ -634,7 +649,7 @@ class OpenProjectStaysOpenTests(HomeCase):
         window = self.open_project_on_home()
         (window.projects.folder / "broken.json").write_text(
             '{"format": 99, "id": "broken", "name": "Broken"}', encoding="utf-8")
-        with mock.patch.object(QMessageBox, "warning") as warning:
+        with mock.patch.object(dialogs, "tell") as warning:
             window.open_project("broken")
         warning.assert_called_once()
         self.assert_still_open(window, "after a failed open")
@@ -652,8 +667,8 @@ class OpenProjectStaysOpenTests(HomeCase):
         window = self.new_window()
         window.projects.create("Click test")
         answers = iter([("click test", True), ("Other", True)])
-        with mock.patch.object(QInputDialog, "getText", side_effect=answers), \
-                mock.patch.object(QMessageBox, "warning") as warning:
+        with mock.patch.object(dialogs, "ask_text", side_effect=answers), \
+                mock.patch.object(dialogs, "tell") as warning:
             window.rename_project()
         text = warning.call_args_list[0].args[2]
         self.assertIn("Click test", text)

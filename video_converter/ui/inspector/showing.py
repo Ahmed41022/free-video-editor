@@ -22,17 +22,17 @@ def adjust_text(name: str, value: float) -> str:
 class ShowingMixin:
     """What the panel shows: the file's settings, notes and warnings."""
 
-    def set_output_folder(self, text: str) -> None:
-        self.folder_label.setText(text)
-
     def set_gpu_name(self, name: Optional[str], searching: bool = False) -> None:
         """Say which graphics card exports will use, or (name None) that there isn't one. While the
         search is still running (`searching`) the option stays off-limits."""
         self.gpu_box.setEnabled(bool(name))
+        self.gpu_box.setVisible(bool(name))  # (the line below it says why there is none)
         if searching:
             self.gpu_label.setText(tr("Looking for a graphics card…"))
         else:
-            self.gpu_label.setText(name or tr("No supported graphics card found"))
+            self.gpu_label.setText(
+                name
+                or tr("No graphics card that can help was found, so exports use the processor."))
 
     def set_frame_rate_hint(self, text: str) -> None:
         """Show (or, with "", hide) the note under Frame rate about a source that may not play on a
@@ -67,21 +67,18 @@ class ShowingMixin:
         video_button.setToolTip(
             "" if has_picture else tr("This file has no picture, so it can only be saved as MP3"))
 
-    def set_has_sound(self, has_sound: bool) -> None:
-        """Remove silences needs a sound track to listen to."""
-        self.silence_button.setEnabled(has_sound)
-        self.silence_button.setToolTip(
-            tr("Find the pauses in the sound and cut them out") if has_sound else tr(
-                "This file has no sound, so there are no silences to remove"))
-
     def set_reverse_warning(self, text: str) -> None:
         """Show (or, with "", hide) the note about how much memory playing the clip backwards
         needs."""
         self.reverse_warning.setText(text)
         self.reverse_warning.setVisible(bool(text))
 
-    def name_shapes(self, on: bool) -> None:
-        """Write what each shape is beside its numbers, where there is room for it."""
+    def name_shapes(self, on: bool, tight: bool = False) -> None:
+        """Write what each shape is beside its numbers, where there is room for it. `tight` makes
+        the rest of the bar narrow enough for one row in a small window."""
+        self.fit_box.setFixedWidth(132)
+        self.zoom_slider.setFixedWidth(48 if tight else 110)
+        self.shape_bar.layout().set_gap(2 if tight else 10)
         for i, (text, aspect) in enumerate(SHAPES):
             name = tr(SHAPE_NAMES[aspect]) if on and aspect in SHAPE_NAMES else ""
             self.shape_group.button(i).setText(f"{name} {isolate(text)}" if name else tr(text))
@@ -111,7 +108,7 @@ class ShowingMixin:
             edit = settings.edit
             video = settings.output == OUTPUT_VIDEO
             self.output_group.button(0 if video else 1).setChecked(True)
-            self.frame_section.setVisible(video)
+            self.frame_section.setVisible(video and self.window_tool == "shape")
             self.adjust_section.setVisible(video)
             self.captions_section.setVisible(video)
             self.subtitles_section.setVisible(video)
@@ -196,6 +193,8 @@ class ShowingMixin:
         for name, shown in visible.items():
             for widget in self.quality_rows[name]:
                 widget.setVisible(shown)
+        if not self.gpu_box.isEnabled():
+            self.gpu_box.hide()  # the line below it says why
         if self._gif:
             self.rate_hint.hide()
         self._refresh_size_note()

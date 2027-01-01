@@ -14,7 +14,9 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia*=false")
 
 try:
     from PySide6.QtCore import QEvent, QSettings, Qt
-    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -275,7 +277,7 @@ class WindowCase(unittest.TestCase):
 
     @staticmethod
     def name_is(name):
-        return mock.patch.object(QInputDialog, "getText", return_value=(name, True))
+        return mock.patch.object(dialogs, "ask_text", return_value=(name, True))
 
     @staticmethod
     def click(text):
@@ -290,8 +292,7 @@ class WindowCase(unittest.TestCase):
     @staticmethod
     def question(yes):
         """QMessageBox.question answered Yes or No."""
-        button = QMessageBox.StandardButton.Yes if yes else QMessageBox.StandardButton.No
-        return mock.patch.object(QMessageBox, "question", return_value=button)
+        return mock.patch.object(dialogs, "question", return_value=yes)
 
     def make_project(self, window, name="Trip"):
         self.assertTrue(window._keep_as_project(name))
@@ -432,17 +433,17 @@ class NamesTests(WindowCase):
         window = self.new_window([self.video])
         window.projects.create("Trip")
         answers = iter([("TRIP", True), ("", True), ("Other", True)])
-        with mock.patch.object(QInputDialog, "getText", side_effect=answers), \
-                mock.patch.object(QMessageBox, "warning") as warning:
+        with mock.patch.object(dialogs, "ask_text", side_effect=answers), \
+                mock.patch.object(dialogs, "tell") as warning:
             window.title_button.click()
         self.assertEqual(warning.call_count, 2)  # the same name in capitals, then an empty one
-        self.assertIn("already a project called", warning.call_args_list[0].args[2])
+        self.assertIn("already work called", warning.call_args_list[0].args[2])
         self.assertEqual(sorted(p.name for p in window.projects.list()), ["Other", "Trip"])
         self.assertEqual(window.title_button.text(), "Other")
 
     def test_giving_up_on_the_name_makes_no_project(self):
         window = self.new_window([self.video])
-        with mock.patch.object(QInputDialog, "getText", return_value=("", False)):
+        with mock.patch.object(dialogs, "ask_text", return_value=("", False)):
             window.title_button.click()
         self.assertEqual(window.projects.list(), [])
 
@@ -450,8 +451,8 @@ class NamesTests(WindowCase):
         window = self.new_window(home=True)
         a, b = window.projects.create("Alpha"), window.projects.create("Beta")
         answers = iter([("alpha", True), ("Gamma", True)])
-        with mock.patch.object(QInputDialog, "getText", side_effect=answers), \
-                mock.patch.object(QMessageBox, "warning") as warning:
+        with mock.patch.object(dialogs, "ask_text", side_effect=answers), \
+                mock.patch.object(dialogs, "tell") as warning:
             window.rename_project(b.id)
         warning.assert_called_once()
         self.assertEqual(window.projects.load(b.id).name, "Gamma")
@@ -556,7 +557,7 @@ class QuitTests(WindowCase):
         window = self.new_window([self.video])
         window.cut_at("split", 1.0)
         with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("asked")), \
-                mock.patch.object(QMessageBox, "question", side_effect=AssertionError("asked")):
+                mock.patch.object(dialogs, "question", side_effect=AssertionError("asked")):
             self.assertTrue(window.close())
         self.assertEqual([p.name for p in window.projects.list()], ["clip"])
         self.assertEqual(list(window.projects.folder.glob("recovery-*.json")), [])
@@ -736,7 +737,7 @@ class LanguageRestartTests(WindowCase):
         window = self.new_window([self.video])
         self.make_project(window)
         with mock.patch.object(language, "restart", return_value=False), \
-                mock.patch.object(QMessageBox, "warning"):
+                mock.patch.object(dialogs, "tell"):
             window.restart_app()
         self.assertFalse(window._work_handed_over)
         window.cut_at("split", 1.0)
@@ -744,7 +745,7 @@ class LanguageRestartTests(WindowCase):
 
     def test_a_project_that_is_gone_shows_the_home_page(self):
         window = self.new_window()
-        with mock.patch.object(QMessageBox, "warning") as warning:
+        with mock.patch.object(dialogs, "tell") as warning:
             window.start_up({"project": "nothere"}, [])
         warning.assert_called_once()
         self.assertTrue(window.at_home)

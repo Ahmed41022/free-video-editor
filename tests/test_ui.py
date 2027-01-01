@@ -20,7 +20,9 @@ try:
     from PySide6.QtCore import QEvent, QModelIndex, QPoint, QSettings, Qt
     from PySide6.QtGui import QColor, QContextMenuEvent, QImage
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+    from PySide6.QtWidgets import QApplication, QPushButton
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -611,7 +613,7 @@ class InspectorTests(unittest.TestCase):
 
     def test_speed_chips(self):
         chips = {b.text(): b for b in self.inspector.speed_section.findChildren(QPushButton)}
-        self.assertEqual(set(chips), {"0.5×", "1×", "2×"})
+        self.assertEqual(set(chips), {"0.5×", "1×", "1.5×", "2×"})
         chips["2×"].click()
         self.assertEqual(self.edits[-1][0].edit.speed, 2.0)
         self.assertEqual(self.inspector.speed_box.value(), 2.0)
@@ -674,29 +676,6 @@ class InspectorTests(unittest.TestCase):
         self.inspector.set_settings(ClipSettings(), 10.0)
         self.assertFalse(label.isHidden() or holder.isHidden())
 
-    def test_split_and_remove_buttons_ask_for_a_cut_at_the_playhead(self):
-        requests = []
-        self.inspector.cutRequested.connect(requests.append)
-        self.inspector.split_button.click()
-        self.inspector.remove_part_button.click()
-        self.inspector.split_button.click()
-        self.assertEqual(requests, ["split", "remove", "split"])
-        self.assertEqual(self.edits, [])  # the window decides what the cut does
-
-    def test_restore_button_is_off_without_cuts_and_clears_them(self):
-        self.assertFalse(self.inspector.restore_button.isEnabled())
-        settings = ClipSettings(edit=VideoEdit(keep=[(0.0, 3.0), (6.0, 10.0)]))
-        self.inspector.set_settings(settings, 10.0)
-        self.assertTrue(self.inspector.restore_button.isEnabled())
-        self.inspector.restore_button.click()
-        new, label, _ = self.edits[-1]
-        self.assertEqual((new.edit.keep, label), ([], "Restore cuts"))
-
-    def test_restore_button_also_puts_back_plain_splits(self):
-        self.inspector.set_settings(
-            ClipSettings(edit=VideoEdit(keep=[(0.0, 3.0), (3.0, 10.0)])), 10.0)
-        self.assertTrue(self.inspector.restore_button.isEnabled())
-
     def test_trim_info_shows_the_length_of_the_result(self):
         self.assertEqual(self.inspector.trim_info.text(), "Result 0:10.0 of 0:10.0")
         cut = ClipSettings(edit=VideoEdit(keep=[(0.0, 3.0), (6.0, 10.0)]))
@@ -715,24 +694,6 @@ class InspectorTests(unittest.TestCase):
     def test_trim_info_is_empty_for_an_unknown_length(self):
         self.inspector.set_settings(ClipSettings(), None)
         self.assertEqual(self.inspector.trim_info.text(), "")
-
-    def test_cut_info_explains_what_to_do_then_lists_the_cuts(self):
-        self.assertIn("Split", self.inspector.cut_info.text())
-        self.inspector.set_settings(
-            ClipSettings(edit=VideoEdit(keep=[(0.0, 3.0), (3.0, 10.0)])), 10.0)
-        self.assertIn("Remove part", self.inspector.cut_info.text())
-        self.inspector.set_settings(
-            ClipSettings(edit=VideoEdit(keep=[(0.0, 3.0), (6.0, 10.0)])), 10.0)
-        self.assertEqual(self.inspector.cut_info.text(), "Cut out: 0:03.0–0:06.0")
-
-    def test_cut_info_lists_the_leading_and_trailing_cuts_and_shortens_long_lists(self):
-        self.inspector.set_settings(ClipSettings(edit=VideoEdit(keep=[(2.0, 8.0)])), 10.0)
-        self.assertEqual(self.inspector.cut_info.text(), "Cut out: 0:00.0–0:02.0, 0:08.0–0:10.0")
-        keep = [(1.0, 2.0), (3.0, 4.0), (5.0, 6.0), (7.0, 8.0), (9.0, 10.0), (11.0, 12.0)]
-        self.inspector.set_settings(ClipSettings(edit=VideoEdit(keep=keep)), 14.0)
-        text = self.inspector.cut_info.text()
-        self.assertTrue(text.startswith("Cut out: 0:00.0–0:01.0, 0:02.0–0:03.0"), text)
-        self.assertTrue(text.endswith("and 3 more"), text)
 
 
 class ReverseWarningInspectorTests(unittest.TestCase):
@@ -1194,8 +1155,7 @@ class MainWindowTests(unittest.TestCase):
     def test_exporting_a_huge_reverse_asks_first_and_no_means_no(self):
         self.load(self.landscape)
         self.reverse_everything()
-        with mock.patch.object(QMessageBox, "question",
-                               return_value=QMessageBox.StandardButton.No) as ask:
+        with mock.patch.object(dialogs, "question", return_value=False) as ask:
             self.window.export_files([self.window.current])
         ask.assert_called_once()
         self.assertIn("GB of memory", ask.call_args.args[2])
@@ -1204,8 +1164,7 @@ class MainWindowTests(unittest.TestCase):
     def test_exporting_a_huge_reverse_goes_ahead_on_yes(self):
         self.load(self.landscape)
         self.reverse_everything()
-        with mock.patch.object(QMessageBox, "question",
-                               return_value=QMessageBox.StandardButton.Yes) as ask:
+        with mock.patch.object(dialogs, "question", return_value=True) as ask:
             self.window.export_files([self.window.current])
         ask.assert_called_once()
         self.assertEqual(len(self.window.queue.jobs), 1)
@@ -1213,7 +1172,7 @@ class MainWindowTests(unittest.TestCase):
 
     def test_the_question_can_be_switched_off_and_is_not_asked_for_small_exports(self):
         self.load(self.landscape)
-        with mock.patch.object(QMessageBox, "question") as ask:
+        with mock.patch.object(dialogs, "question") as ask:
             self.window.export_files([self.window.current])  # nothing reversed
             self.reverse_everything()
             self.window.confirm_heavy_exports = False
@@ -1226,8 +1185,7 @@ class MainWindowTests(unittest.TestCase):
         self.load(self.landscape, self.third)
         self.window.select_only_current()
         self.reverse_everything()  # the first file only
-        with mock.patch.object(QMessageBox, "question",
-                               return_value=QMessageBox.StandardButton.No) as ask:
+        with mock.patch.object(dialogs, "question", return_value=False) as ask:
             self.window.export_files(self.window.items)
         ask.assert_called_once()
         self.assertEqual([job.source.name for job in self.window.queue.jobs], ["third.mp4"])
@@ -1237,19 +1195,25 @@ class MainWindowTests(unittest.TestCase):
         self.load(self.landscape, self.third)
         self.window.set_one_video(True)
         self.reverse_everything()
-        with mock.patch.object(QMessageBox, "question",
-                               return_value=QMessageBox.StandardButton.No) as ask:
+        with mock.patch.object(dialogs, "question", return_value=False) as ask:
             self.window.set_one_video(True)
             self.window.export_files(self.window.items)
         ask.assert_called_once()
         self.assertEqual(self.window.queue.jobs, [])
 
+    def text_field(self):
+        """A line to type in, in the window itself, with the keyboard."""
+        self.window.show_tool("text")
+        self.window.inspector.captions.add_button.click()
+        field = self.window.inspector.captions.start_edit
+        field.setFocus()
+        return field
+
     def test_keyboard_shortcuts_skip_text_fields(self):
         self.load(self.landscape)
         self.window.activateWindow()
         item = self.window.current
-        field = self.window.inspector.start_edit
-        field.setFocus()
+        field = self.text_field()
         QTest.keyClick(field, Qt.Key.Key_I)  # typing an "i" must not set the trim
         self.assertIsNone(item.settings.edit.start)
         self.assertEqual(field.text(), "i")
@@ -1284,7 +1248,6 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual((keep[0][0], keep[1][1]), (0.0, duration))
         self.assertEqual(self.window.undo_stack.count(), 1)
         self.assertEqual(self.window.timeline.keep, keep)
-        self.assertTrue(self.window.inspector.restore_button.isEnabled())
 
         self.seek(2.0)
         self.window.cut_at("remove")
@@ -1298,7 +1261,6 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(item.settings.edit.keep, keep)
         self.window.undo_stack.undo()
         self.assertEqual(item.settings.edit.keep, [])
-        self.assertFalse(self.window.inspector.restore_button.isEnabled())
         self.assertEqual(self.window.timeline.keep, [])
         self.window.undo_stack.redo()
         self.assertEqual(item.settings.edit.keep, keep)
@@ -1381,8 +1343,7 @@ class MainWindowTests(unittest.TestCase):
     def test_s_and_x_are_ordinary_keys_in_text_fields(self):
         self.load(self.landscape)
         self.window.activateWindow()
-        field = self.window.inspector.start_edit
-        field.setFocus()
+        field = self.text_field()
         QTest.keyClick(field, Qt.Key.Key_S)
         QTest.keyClick(field, Qt.Key.Key_X)
         self.assertEqual(field.text(), "sx")

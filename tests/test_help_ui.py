@@ -17,7 +17,9 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia*=false")
 
 try:
     from PySide6.QtCore import QEvent, QSettings, QUrl
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -42,6 +44,9 @@ def pump(seconds, until=lambda: False):
         QApplication.processEvents()
         time.sleep(0.01)
     return until()
+
+
+NO_CARD = "No graphics card that can help was found, so exports use the processor."
 
 
 class GraphicsCardOptionTests(unittest.TestCase):
@@ -70,7 +75,7 @@ class GraphicsCardOptionTests(unittest.TestCase):
 
     def test_without_a_card_it_says_so_and_is_disabled(self):
         self.inspector.set_gpu_name(None)
-        self.assertEqual(self.inspector.gpu_label.text(), "No supported graphics card found")
+        self.assertEqual(self.inspector.gpu_label.text(), NO_CARD)
         self.assertFalse(self.inspector.gpu_box.isEnabled())
 
     def test_switching_it_off_is_an_edit_of_the_file_settings(self):
@@ -99,7 +104,11 @@ class GraphicsCardOptionTests(unittest.TestCase):
 class FailedExportDetailsTests(unittest.TestCase):
 
     def failed_job(self):
-        job = Job(Path("C:/videos/holiday.mp4"), ClipSettings())
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        video = Path(folder.name) / "holiday.mp4"
+        video.write_bytes(b"x")
+        job = Job(video, ClipSettings())
         job.state = JobState.FAILED
         job.error = (
             "[h264_nvenc @ 0123] Cannot load nvcuda.dll\nError while opening "
@@ -135,11 +144,11 @@ class FailedExportDetailsTests(unittest.TestCase):
             try:
                 path = diagnostics.setup_logging(Path(folder))
                 box = details_box(job)
-                self.assertIn("holiday.mp4", box.text())
-                self.assertEqual(box.informativeText(), "Conversion failed!")
-                self.assertIn("Cannot load nvcuda.dll", box.detailedText())
-                self.assertIn(str(path), box.detailedText())
-                self.assertTrue(any(b.text() == "Open the log folder" for b in box.buttons()))
+                self.assertIn("holiday.mp4", box.title.text())
+                self.assertEqual(box.intro.text(), "Conversion failed!")
+                self.assertIn("Cannot load nvcuda.dll", box.details.toPlainText())
+                self.assertIn(str(path), box.details.toPlainText())
+                self.assertEqual(box.log_button.text(), "Open the log folder")
             finally:
                 diagnostics.shutdown_logging()
 
@@ -148,8 +157,8 @@ class FailedExportDetailsTests(unittest.TestCase):
         job = self.failed_job()
         job.error = ""
         box = details_box(job)
-        self.assertTrue(box.informativeText())
-        self.assertIn("No further details", box.detailedText())
+        self.assertTrue(box.intro.text())
+        self.assertIn("No further details", box.details.toPlainText())
 
     def test_the_queue_panel_shows_the_box_for_the_job_asked_about(self):
         from video_converter.jobs import JobQueue
@@ -158,7 +167,7 @@ class FailedExportDetailsTests(unittest.TestCase):
         job = self.failed_job()
         queue.jobs.append(job)
         panel = QueuePanel(queue, QueueBridge())
-        with mock.patch.object(QMessageBox, "exec", return_value=0) as shown:
+        with mock.patch.object(QDialog, "exec", return_value=0) as shown:
             panel.show_details(job.id)
             panel.show_details(99999)
         self.assertEqual(shown.call_count, 1)
@@ -222,7 +231,7 @@ class WindowTests(unittest.TestCase):
     def test_the_window_says_when_there_is_no_card(self):
         window = self.new_window(())
         self.assertEqual(window.gpu_encoders, ())
-        self.assertEqual(window.inspector.gpu_label.text(), "No supported graphics card found")
+        self.assertEqual(window.inspector.gpu_label.text(), NO_CARD)
         self.assertFalse(window.inspector.gpu_box.isEnabled())
 
     def test_the_help_menu_has_its_entries(self):
@@ -241,8 +250,7 @@ class WindowTests(unittest.TestCase):
                 diagnostics.setup_logging(Path(folder))
                 import logging
                 logging.getLogger("video_converter").info("Export 3 started: holiday.mp4")
-                with mock.patch.object(QMessageBox, "question",
-                                       return_value=QMessageBox.StandardButton.Yes), \
+                with mock.patch.object(dialogs, "question", return_value=True), \
                         mock.patch("video_converter.ui.main_window.help.QDesktopServices."
                                    "openUrl") as opened:
                     window.report_problem()
@@ -263,8 +271,7 @@ class WindowTests(unittest.TestCase):
 
     def test_saying_no_sends_the_user_nowhere(self):
         window = self.new_window()
-        with mock.patch.object(QMessageBox, "question",
-                               return_value=QMessageBox.StandardButton.No) as asked, \
+        with mock.patch.object(dialogs, "question", return_value=False) as asked, \
                 mock.patch("video_converter.ui.main_window.help.QDesktopServices."
                            "openUrl") as opened:
             window.report_problem()
@@ -286,10 +293,17 @@ class WindowTests(unittest.TestCase):
 
     def test_about_shows_the_version(self):
         window = self.new_window()
-        with mock.patch.object(QMessageBox, "about") as about:
+        said = []
+
+        def look(box):
+            said.extend([box.windowTitle(), *(w.text() for w in box.findChildren(QLabel))])
+            return 0
+
+        with mock.patch.object(QDialog, "exec", new=look):
             window.show_about()
-        self.assertIn(__version__, about.call_args.args[2])
-        self.assertIn(APP_NAME, about.call_args.args[1])
+        self.assertIn(f"Version {__version__}", said)
+        self.assertIn(APP_NAME, said)
+        self.assertTrue(any("MIT" in text and "FFmpeg" in text for text in said))
 
     def test_the_window_title_has_the_new_version(self):
         self.assertIn("4.0.0", self.new_window().windowTitle())

@@ -4,16 +4,31 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..destinations import BY_KEY, DESTINATIONS, Destination
-from ..i18n import isolate, tr
+from ..i18n import N_, isolate, tr
 from . import icons, theme
-from .parts import Note, faint, lead, rule, segments
+from .parts import Note, faint, lead, repolish, rule, segments
+
+CARD_HEIGHT = 72
+
+# One line about each destination, for when it has no question to ask.
+ABOUT = {
+    "phone": N_("Up to 1080p and 60 frames a second, as a file any phone plays."),
+    "reels": N_("Vertical, as these apps show it."),
+    "youtube": N_("Full size and high quality."),
+    "discord": N_("Each file is made to fit. Long videos get a smaller picture."),
+    "whatsapp": N_("Each file is made to fit. Long videos get a smaller picture."),
+    "email": N_("Each file is made to fit. Long videos get a smaller picture."),
+    "sound": N_("Only the sound, as an MP3."),
+    "gif": N_("No sound. Long GIFs get very big; a few seconds is best."),
+    "same": N_("Nothing changes but your edits.")
+}
 
 
 class Card(QPushButton):
@@ -41,7 +56,8 @@ class Card(QPushButton):
         row.addLayout(words, 1)
         for label in (self.picture, self.name, self.hint):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(CARD_HEIGHT)
         self.toggled.connect(lambda _on: self.draw())
         self.draw()
 
@@ -52,10 +68,10 @@ class Card(QPushButton):
             icons.icon(self.icon_name, color, 24).pixmap(QSize(24, 24), self.devicePixelRatioF()))
 
     def sizeHint(self) -> QSize:
-        return QSize(200, max(self.layout().sizeHint().height(), 62))
+        return QSize(200, max(self.layout().sizeHint().height(), CARD_HEIGHT))
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(160, max(self.layout().minimumSize().height(), 62))
+        return QSize(160, max(self.layout().minimumSize().height(), CARD_HEIGHT))
 
 
 class ExportWindow(QDialog):
@@ -109,7 +125,7 @@ class ExportWindow(QDialog):
         self.cards_group = QButtonGroup(self)
         self.cards: dict[str, Card] = {}
         grid = self.grid = QGridLayout()
-        grid.setSpacing(10)
+        grid.setSpacing(12)
         for n, destination in enumerate(DESTINATIONS):
             card = self.cards[destination.key] = Card(
                 destination.icon, tr(destination.name), tr(destination.hint))
@@ -117,7 +133,6 @@ class ExportWindow(QDialog):
             grid.addWidget(card, n // 3, n % 3)
         for n in range(3):
             grid.setColumnStretch(n, 1)
-            grid.setRowStretch(n, 1)
         column.addLayout(grid)
         self.cards_group.buttonClicked.connect(lambda _card: self.changed.emit())
         self.own_row = QHBoxLayout()  # the user's own destinations
@@ -128,7 +143,7 @@ class ExportWindow(QDialog):
 
         self.shape_box = QCheckBox()  # "Make it 9:16"
         self.shape_box.toggled.connect(lambda _on: self.changed.emit())
-        self.crop_button = QPushButton(tr("Set the crop…"))
+        self.crop_button = QPushButton(tr("Choose what stays in the picture…"))
         self.crop_button.setObjectName("link")
         self.crop_button.clicked.connect(self.cropRequested)
         self.shape_row = QWidget()
@@ -137,16 +152,28 @@ class ExportWindow(QDialog):
         row.addWidget(self.shape_box)
         row.addWidget(self.crop_button)
         row.addStretch(1)
-        column.addWidget(self.shape_row)
         self.quick_box = QCheckBox(tr("Fast, without any loss of quality"))
         self.quick_box.toggled.connect(lambda _on: self.changed.emit())
         self.quick_hint = faint()
-        column.addWidget(self.quick_box)
-        column.addWidget(self.quick_hint)
+        self.about = faint()  # a line about the destination, when it asks nothing
+        # These take turns in one place of one height, so nothing below it jumps.
+        asks = QWidget()
+        asks.setMinimumHeight(48)
+        lines = QVBoxLayout(asks)
+        lines.setContentsMargins(0, 0, 0, 0)
+        lines.setSpacing(2)
+        lines.addStretch(1)
+        for widget in (self.shape_row, self.quick_box, self.quick_hint, self.about):
+            lines.addWidget(widget)
+        lines.addStretch(1)
+        column.addWidget(asks)
+        column.addStretch(1)
 
         self.more_button = QPushButton(tr("All options"))
         self.more_button.setObjectName("link")
+        self.more_button.setProperty("start", True)
         self.more_button.setCheckable(True)
+        self._show_arrow(False)
         self.more_button.toggled.connect(self._show_options)
         row = QHBoxLayout()
         row.addWidget(self.more_button)
@@ -161,7 +188,7 @@ class ExportWindow(QDialog):
         holder.addWidget(self.save_preset_button)
         self.options_holder.hide()
         column.addWidget(self.options_holder)
-        column.addStretch(1)
+        self.area = area
 
         outer.addWidget(rule())
         foot = QHBoxLayout()
@@ -197,11 +224,21 @@ class ExportWindow(QDialog):
         foot.addWidget(self.export_button)
         outer.addLayout(foot)
 
+    def _show_arrow(self, open_: bool) -> None:
+        name = "down" if open_ else "onward"
+        self.more_button.setProperty("iconName", name)
+        self.more_button.setIcon(icons.icon(name, theme.colors()["tint_text"], 16))
+        self.more_button.setIconSize(QSize(16, 16))
+
     def _show_options(self, on: bool) -> None:
         self.options_holder.setVisible(on)
+        self._show_arrow(on)
         if on and self.height() < 680:
             room = self.parentWidget().height() if self.parentWidget() else 680
             self.resize(self.width(), max(min(680, room), self.height()))
+        if on:  # the options are what there is to see now
+            QTimer.singleShot(
+                0, self, lambda: self.area.verticalScrollBar().setValue(self.more_button.y() - 8))
 
     def release(self) -> QWidget:
         """Give the options back before this window goes (they belong to the main one)."""
@@ -263,10 +300,11 @@ class ExportWindow(QDialog):
 
     def show_state(
             self, summary: str, problem: str, button: str, ready: bool, shape: str = "",
-            quick_problem: Optional[str] = None, folder: str = "") -> None:
+            quick_problem: Optional[str] = None, folder: str = "", warning: str = "") -> None:
         """What would happen now. `shape` is the question about the destination's shape ("" when
         there is none), `quick_problem` why the fast way isn't possible ("" when it is, None when
-        it makes no sense here)."""
+        it makes no sense here), `warning` what may be wrong with the destination for these
+        files."""
         self.summary.setText(summary)
         self.folder.setText(folder)
         self.problem.setText(problem)
@@ -276,6 +314,13 @@ class ExportWindow(QDialog):
         self.shape_row.setVisible(bool(shape))
         self.shape_box.setText(shape)
         self.crop_button.setVisible(self.shape_box.isChecked())
+        chosen = self.destination
+        self.about.setText(warning or (tr(ABOUT[chosen.key]) if chosen is not None else ""))
+        self.about.setVisible(not shape and quick_problem is None)
+        kind = "warning" if warning else "muted"
+        if self.about.objectName() != kind:
+            self.about.setObjectName(kind)
+            repolish(self.about)
         self.quick_box.setVisible(quick_problem is not None)
         self.quick_hint.setVisible(quick_problem is not None)
         if quick_problem is not None:

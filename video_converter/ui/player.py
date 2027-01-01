@@ -21,6 +21,8 @@ from ..i18n import tr
 from ..timing import Segment, rate_of
 from ..video.hide import HideArea
 from . import theme
+from .nothing import Nothing
+from .caption_paint import Caption, draw_caption
 
 log = logging.getLogger(__name__)
 
@@ -391,7 +393,8 @@ class VideoView(QWidget):
         self.mirror = False
         self.after_image: Optional[QImage] = None
         self.show_after = False
-        self.placeholder = tr("Drop videos here, or press Add")
+        self.nothing = Nothing(self)
+        self.nothing.show_state("none")
         # Crop overlay, in oriented source pixels: (frame w, frame h, crop w, crop h, x, y) or None
         self.crop: Optional[tuple[int, int, int, int, int, int]] = None
         self.zoom = 1.0
@@ -400,7 +403,8 @@ class VideoView(QWidget):
         # Text and logo drawn over the output frame, which they can be dragged around.
         self.texts: list[TextItem] = []
         self.logo = Logo()
-        self.caption: Optional[TextItem] = None
+        self.caption: Optional[Caption] = None
+        self.note = ""
         self.hides: list[HideArea] = []  # parts of the picture to hide
         self.crop_tool = False  # the crop can be moved: only while its tool is open
         self.hide_frames = False  # they can be taken hold of
@@ -418,19 +422,26 @@ class VideoView(QWidget):
 
     # ----- state --------------------------------------------------------------
 
-    def clear(self, placeholder: Optional[str] = None) -> None:
+    def clear(self, state: str = "", line: str = "", there: bool = True) -> None:
+        """Take the picture away, and say why there is none (see `Nothing`)."""
         self.raw = self._image = self.after_image = None
         self.crop = None
         self.texts, self.out_size, self.selected, self.canvas = [], None, None, False
         self.hides, self.caption = [], None
-        if placeholder is not None:
-            self.placeholder = placeholder
+        if state:
+            self.nothing.show_state(state, line, there)
         self.update()
 
     def set_frame(self, image: QImage, already_oriented: bool = False) -> None:
         self.raw, self.raw_is_oriented = image, already_oriented
+        if not self.nothing.isHidden():
+            self.nothing.hide()
         self._image = None
         self.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.nothing.setGeometry(self.rect())
 
     def set_orientation(self, display_rotation: int, user_rotate: int, mirror: bool) -> None:
         if (display_rotation, user_rotate, mirror) != (self.display_rotation, self.user_rotate,
@@ -506,8 +517,8 @@ class VideoView(QWidget):
             self.selected = None
         self.update()
 
-    def set_caption(self, item: Optional[TextItem]) -> None:
-        """The caption to show now, looking about as the export will have it."""
+    def set_caption(self, item: Optional[Caption]) -> None:
+        """The caption to show now, looking as the export will have it."""
         if item != self.caption:
             self.caption = item
             self.update()
@@ -615,11 +626,11 @@ class VideoView(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(
                 QPen(
-                    QColor("#f5b840" if chosen else "#ffffff"), 2 if chosen else 1,
+                    QColor(theme.DARK["hidden"] if chosen else "#ffffff"), 2 if chosen else 1,
                     Qt.PenStyle.SolidLine if chosen else Qt.PenStyle.DashLine))
             p.drawRect(rect)
             if chosen:
-                p.setBrush(QColor("#f5b840"))
+                p.setBrush(QColor(theme.DARK["hidden"]))
                 p.setPen(Qt.PenStyle.NoPen)
                 for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(),
                                rect.bottomRight()):
@@ -738,7 +749,7 @@ class VideoView(QWidget):
                 self._draw_text(
                     p, self.texts[index], rect, out, 1.0 if self._text_shown(index) else 0.4)
         if content and self.caption is not None and self.out_size and not out.isEmpty():
-            self._draw_text(p, self.caption, self._text_rect(self.caption, out), out, 1.0)
+            draw_caption(p, self.caption, out)
         p.restore()
         for kind, index, rect in rects:
             if self.selected == (kind, index):
@@ -970,8 +981,6 @@ class VideoView(QWidget):
 
         image = self.oriented_image()
         if image is None:
-            p.setPen(QColor("#9c9da4"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
             return
         frame = self.frame_rect()
         if self.canvas and self.out_size and not self.crop:
@@ -1012,15 +1021,27 @@ class VideoView(QWidget):
                 p.drawEllipse(corner, 5, 5)
         self._paint_hide_frames(p)
         self._paint_overlays(p, content=True)
+        if self.note:
+            self._badge(p, self.note, theme.DARK["danger"])
         if self.show_after:
             self._badge(p, tr("Making the picture…"))
 
-    def _badge(self, p: QPainter, text: str) -> None:
+    def set_note(self, text: str) -> None:
+        """Say `text` in the corner of the picture, with the red dot of a recording."""
+        if text != self.note:
+            self.note = text
+            self.update()
+
+    def _badge(self, p: QPainter, text: str, dot: str = "") -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         metrics = p.fontMetrics()
-        box = QRectF(14, 14, metrics.horizontalAdvance(text) + 16, metrics.height() + 8)
+        room = 14 if dot else 0
+        box = QRectF(14, 14, metrics.horizontalAdvance(text) + 16 + room, metrics.height() + 8)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(0, 0, 0, 160))
         p.drawRoundedRect(box, 6, 6)
+        if dot:
+            p.setBrush(QColor(dot))
+            p.drawEllipse(QPointF(box.left() + 13, box.center().y()), 4, 4)
         p.setPen(QColor("white"))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        p.drawText(box.adjusted(room, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, text)

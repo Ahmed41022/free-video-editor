@@ -40,7 +40,7 @@ class PlaybackMixin:
             edit = item.settings.edit
             result = output_duration(edit.segments(item.info.duration), edit.speed) or 0.0
             if abs(result - duration) > 0.05 and self.width() >= 1100:
-                text = join_parts([text, tr("{time} after cuts", time=format_time(result))])
+                text = join_parts([text, tr("result {time}", time=format_time(result))])
         self.time_label.setText(text)
 
     def _on_duration(self, seconds: float) -> None:

@@ -5,20 +5,21 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QWidget
 
 from ... import autoupdate, destinations, i18n
 from ...core import format_time
 from ...destinations import BY_KEY, EXPORT_FIELDS
-from ...i18n import isolate, join_parts, ntr, tr
+from ...i18n import isolate, join_parts, ntr, tr, trc
 from ...jobs import Clip, Job, JobState
 from ...project import OUTPUT_AUDIO, OUTPUT_VIDEO, ClipSettings
 from ...speech_models import MODELS, delete_model, is_downloaded
 from ...timing import output_duration
-from ...video import fit_summary, plan_geometry
+from ...video import fit_summary, format_warning, plan_geometry
 from ...video.fit import edit_fit
 from ...video.quick import why_not
+from .. import dialogs
 from ..export_window import ExportWindow
 from ..parts import repolish
 from ..queue_panel import about
@@ -190,11 +191,13 @@ class WindowsMixin:
         shape = ""
         if chosen is not None and chosen.shape:
             without = sum(self._needs_shape(chosen, f) for f in files)
-            name = isolate("{}:{}".format(*chosen.shape))
+            upright = chosen.shape[0] < chosen.shape[1]
             if without == 1 and len(files) == 1:
-                shape = tr("Make it {shape}", shape=name)
+                shape = tr("Make it vertical") if upright else tr("Make it wide")
             elif without:
-                shape = ntr(without, "Make {n} file {shape}", "Make {n} files {shape}", shape=name)
+                shape = ntr(without, "Make {n} file vertical",
+                            "Make {n} files vertical") if upright else ntr(
+                                without, "Make {n} file wide", "Make {n} files wide")
         quick: Optional[str] = None
         if chosen is not None and chosen.key == "same" and not self.one_video:
             reasons = [why_not(f.settings.edit, f.info, f.path) for f in files if f.info]
@@ -211,10 +214,27 @@ class WindowsMixin:
             button = tr("Export 1 of {n}", n=len(self.items))
         else:
             button = ntr(max(count, 1), "Export {n} file", "Export {n} files")
-        folder = isolate(str(self.output_dir)) if self.output_dir else tr("next to the original")
+        if self.output_dir:
+            folder = tr("Saved in {folder}", folder=isolate(str(self.output_dir)))
+        else:
+            folder = tr("Saved next to each original") if len(files) > 1 and not joined else tr(
+                "Saved next to the original")
+        warning = next(
+            filter(
+                None, (
+                    self._about_file(f, format_warning(self._plan[f].edit, f.info), files)
+                    for f in files
+                    if f.info is not None and self._plan[f].output == OUTPUT_VIDEO)),
+            "") if chosen is not None else ""
         window.show_state(
-            self._plan_text(files, fast), problem, button, not problem, shape, quick,
-            tr("Saved in: {folder}", folder=folder))
+            self._plan_text(files, fast), problem, button, not problem, shape, quick, folder,
+            warning)
+
+    @staticmethod
+    def _about_file(item: MediaItem, text: str, files: list[MediaItem]) -> str:
+        """`text`, with the file's name before it when there are others."""
+        return tr("{name}: {text}", name=isolate(item.path.stem),
+                  text=text) if text and len(files) > 1 else text
 
     def _too_long(self, files: list[MediaItem]) -> list[MediaItem]:
         """The files that can't be made small enough; they are left out when there are others."""
@@ -279,7 +299,8 @@ class WindowsMixin:
         parts = []
         if len(good) > 1 and not joined:
             parts.append(ntr(len(good), "{n} file", "{n} files"))
-        parts.append(format_time(length))
+        parts.append(
+            format_time(length) if length < 10 else format_time(round(length)).rsplit(".", 1)[0])
         copied = sum(not why_not(f.settings.edit, f.info, f.path) for f in good) if quick else 0
         if copied == len(good):
             parts.append(tr("copied in a few seconds"))
@@ -446,7 +467,7 @@ class WindowsMixin:
 
     def open_exports(self) -> None:
         window, button = self.exports_window, self.exports_button
-        width = min(620, self.width() - 24)
+        width = min(680, self.width() - 24)
         window.setFixedWidth(width)
         window.setFixedHeight(min(self.queue_panel.wanted_height(), self.height() - 80))
         corner = button.mapToGlobal(QPoint(button.width() - width, button.height() + 6))
@@ -516,6 +537,7 @@ class WindowsMixin:
                     target.setFocus()
                     self.inspector.ensureWidgetVisible(target, 0, 80)
 
+            run.tool = key
             return run
 
         def export(key: str):
@@ -534,13 +556,13 @@ class WindowsMixin:
                 tr("Language"), "arabic english العربية الإنجليزية", "chat",
                 lambda: self.open_settings("general")),
             Entry(
-                tr("Keyboard shortcuts"), "keys hotkeys مفاتيح", "settings",
+                tr("Keyboard shortcuts"), "keys hotkeys مفاتيح", "keyboard",
                 lambda: self.open_settings("keys")),
             Entry(tr("Report a problem…"), "bug help خطأ مساعدة", "warning", self.report_problem),
         ]
         if not editing:
             return entries
-        entries += [
+        app, entries = entries, [  # the tools first: the app's own settings are needed less
             Entry(
                 tr("Shape"), "crop vertical square phone portrait قص عمودي مربع", "crop",
                 tool("shape")),
@@ -560,7 +582,8 @@ class WindowsMixin:
             Entry(
                 tr("Hide something"), "blur pixelate censor mosaic face تمويه إخفاء وجه", "hide",
                 tool("picture", "hides.add_button")),
-            Entry(tr("Fades"), "fade in out تلاشي", "film", tool("picture")),
+            Entry(tr("Fade the picture in or out"), "fades تلاشي", "film", tool("picture")),
+            Entry(tr("Fade the sound in or out"), "fades تلاشي", "volume", tool("sound")),
             Entry(tr("Text"), "title words write كتابة عنوان نص", "text", tool("text")),
             Entry(tr("Logo"), "watermark image شعار علامة مائية", "photo", tool("text")),
             Entry(
@@ -614,7 +637,13 @@ class WindowsMixin:
                     tr("Separate files"), "split unjoin فصل", "film",
                     lambda: self.set_one_video(False)),
             ]
-        return entries
+        # (a tool that is off for this file isn't offered)
+        entries = [entry for entry in entries if self._tool_is_on(getattr(entry.run, "tool", ""))]
+        return [*entries, *app]
+
+    def _tool_is_on(self, tool: str) -> bool:
+        """Whether `tool` can be opened now; what isn't the name of a tool always can."""
+        return tool not in self.tool_buttons or self.tool_buttons[tool].isEnabled()
 
     def open_search(self) -> None:
         window = SearchWindow(self.search_entries(), self)
@@ -637,9 +666,10 @@ class WindowsMixin:
     def build_settings(self, page: str = "general") -> SettingsWindow:
         window = SettingsWindow(page, self)
         window.choice(
-            "general", tr("Colors"),
-            [("system", tr("Same as Windows")), ("dark", tr("Dark")),
-             ("light", tr("Light"))], self.theme_choice, self.set_theme_choice)
+            "general", tr("Colors"), [
+                ("system", tr("Same as Windows")), ("dark", tr("Dark")),
+                ("light", trc("colors", "Light"))
+            ], self.theme_choice, self.set_theme_choice)
         window.choice(
             "general", tr("Language"),
             [(i18n.SYSTEM, tr("Same as Windows")), *i18n.LANGUAGES.items()],
@@ -650,52 +680,48 @@ class WindowsMixin:
             window.switch("general", self.auto_update_action)
 
         label = window.button(
-            "exports", tr("Where finished videos go"), tr("Change…"),
+            "video", tr("Where finished videos go"), tr("Change…"),
             lambda: self.choose_output_folder(window), " ")[2]
         self._folder_labels.append(label)
         window.finished.connect(lambda _result: self._folder_labels.remove(label))
         self._show_output_folder()
-        box = window.switch("exports", self.gpu_action, self.inspector.gpu_label.text())
-        box.setEnabled(self.inspector.gpu_box.isEnabled())
+        if self.inspector.gpu_box.isEnabled():
+            window.switch("video", self.gpu_action, self.inspector.gpu_label.text())
+        window.switch("video", self.smooth_action)
+        if not self.inspector.gpu_box.isEnabled():
+            window.remark("video", self.inspector.gpu_label.text())
 
-        window.switch("previews", self.smooth_action)
-
+        window.note(
+            "captions",
+            tr(
+                "To write captions, the app uses one of these. Each works on this PC and is "
+                "downloaded once, when you first need it."))
         for key, model in MODELS.items():
             ready = is_downloaded(model, self.models_root)
-            text = f"{model.display_label} ({isolate(model.size_text)})"
+            text = join_parts([model.display_label, isolate(model.size_text)])
             _, button, hint = window.button(
                 "captions", text, tr("Delete"), lambda: None,
-                tr("On this PC") if ready else tr("Not on this PC"))
+                tr("On this PC") if ready else tr("Not downloaded yet"))
             button.setVisible(ready)
             button.clicked.connect(
                 lambda _=False, key=key, button=button, hint=hint: self._delete_model(
                     key, button, hint, window))
-        window.note(
-            "captions",
-            tr(
-                "These listen to the speech and write it down, on this PC. One is downloaded "
-                "the first time you need it, and again if you delete it."))
         window.finish()
         return window
 
     def _delete_model(self, key: str, button: QPushButton, hint: QLabel, parent: QWidget) -> None:
         model = MODELS[key]
-        answer = QMessageBox.question(
-            parent, tr("Delete"),
-            tr(
-                "Delete “{model}” from this PC? It is downloaded again when you need it.",
-                model=model.display_label))
-        if answer != QMessageBox.StandardButton.Yes:
+        if not dialogs.question(parent, tr("Delete “{name}”?", name=model.display_label),
+                                tr("It is downloaded again when you need it."), tr("Delete"),
+                                danger=True):
             return
         try:
             delete_model(model, self.models_root)
         except OSError as exc:
-            QMessageBox.warning(
-                parent, tr("Delete"),
-                tr("Couldn't delete it: {reason}", reason=exc.strerror or exc))
+            dialogs.tell(parent, tr("Couldn't delete it"), str(exc.strerror or exc))
             return
         button.hide()
-        hint.setText(tr("Not on this PC"))
+        hint.setText(tr("Not downloaded yet"))
 
     def set_gpu_choice(self, on: bool) -> None:
         """The graphics card for exports: for the files that are open, and every one after."""
@@ -711,16 +737,10 @@ class WindowsMixin:
     def open_times(self) -> None:
         if self.current is None:
             return
-        window = QDialog(self)
-        window.setWindowTitle(tr("Exact times"))
-        window.setMinimumWidth(420)
-        column = QVBoxLayout(window)
-        column.addWidget(self.inspector.times)
+        window = dialogs.Dialog(tr("Exact times"), self, width=440)
+        window.body.addWidget(self.inspector.times)
         self.inspector.times.show()
-        done = QPushButton(tr("Done"))
-        done.setObjectName("primary")
-        done.clicked.connect(window.accept)
-        column.addWidget(done, 0, Qt.AlignmentFlag.AlignRight)
+        window.foot(tr("Done"), cancel="").clicked.connect(window.accept)
         window.exec()
         self.inspector.times.setParent(None)
         window.deleteLater()

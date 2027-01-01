@@ -1,5 +1,5 @@
 """The "Text and logo" controls: a list of texts with an editor for the selected one, the logo, and
-the subtitle file. It is shown inside a section of the inspector and reports every change as a
+the caption file. It is shown inside a section of the inspector and reports every change as a
 function that edits a copy of the settings (see `Inspector._edit`)."""
 
 from __future__ import annotations
@@ -9,25 +9,26 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PySide6.QtCore import QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPixmap
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
-    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QPushButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .parts import Note
+from . import icons, theme
+from .parts import Note, SpinBox, icon_button, lead, rule
 from ..captions import (
     ALIGNMENTS, BOX_OPACITY, IMAGE_EXTENSIONS, LOGO_CORNERS, LOGO_MARGIN, LOGO_OPACITY, LOGO_SIZE,
     MAX_TEXTS, OUTLINE_SIZE, SUBTITLE_EXTENSIONS, SUBTITLE_POSITIONS, SUBTITLE_SIZE, TEXT_SIZE,
-    TextItem,
+    TextItem, parse_cues, read_text_with_encoding, subtitle_kind,
 )
 from ..core import format_time, parse_time
-from ..i18n import N_, tr
+from ..i18n import N_, ntr, tr, trc
 from ..timing import FADE_MAX
 from ..video import VideoEdit
 
-EDITABLE_EXTENSIONS = (".srt", ".vtt")  # the subtitle files the caption editor can open
+EDITABLE_EXTENSIONS = (".srt", ".vtt")  # the caption files the caption editor can open
 TYPING_PAUSE = 700  # milliseconds without typing before the text counts as one finished edit
 
 # Where the quick position buttons put a text: (label, y).
@@ -35,7 +36,7 @@ POSITIONS = ((N_("Top"), 0.12), (N_("Middle"), 0.5), (N_("Bottom"), 0.85))
 
 
 def _percent_box(low: float, high: float, tip: str = "") -> QDoubleSpinBox:
-    box = QDoubleSpinBox()
+    box = SpinBox()
     box.setRange(low * 100, high * 100)
     box.setDecimals(1)
     box.setSingleStep(1.0)
@@ -85,8 +86,13 @@ class ColorButton(QPushButton):
 
     def set_color(self, color: str) -> None:
         self.color = color
-        pixmap = QPixmap(22, 12)
-        pixmap.fill(QColor(color))
+        pixmap = QPixmap(44, 24)
+        pixmap.fill(QColor(theme.colors()["faint"]))  # a border, or white is lost on white
+        painter = QPainter(pixmap)
+        painter.fillRect(2, 2, 40, 20, QColor(color))
+        painter.end()
+        pixmap.setDevicePixelRatio(2)
+        self.setIconSize(QSize(22, 12))
         self.setIcon(pixmap)
 
     def _choose(self) -> None:
@@ -125,31 +131,29 @@ class CaptionsPanel(QWidget):
         self._typing = QTimer(
             self, singleShot=True, interval=TYPING_PAUSE, timeout=self._finish_typing)
         self._typing_pending = False
+        self._counted: tuple = (None, 0)  # which file, as it was when, and its captions
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
         # --- the texts
-        layout.addWidget(self._heading(tr("Text")))
         self.list = QListWidget()
-        self.list.setMaximumHeight(92)
         self.list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.list.currentRowChanged.connect(self._row_chosen)
         layout.addWidget(self.list)
         self.add_button = QPushButton(tr("Add text"))
+        self.add_button.setProperty("iconName", "text")
+        self.add_button.setIcon(icons.beside_text("text"))
+        self.add_button.setIconSize(QSize(24, 18))
         self.add_button.setToolTip(tr("Write something on the video, like a title or a caption"))
         self.add_button.clicked.connect(self._add)
         self.duplicate_button = QPushButton(tr("Duplicate"))
         self.duplicate_button.clicked.connect(self._duplicate)
         self.remove_button = QPushButton(tr("Remove"))
         self.remove_button.clicked.connect(self._remove)
-        layout.addWidget(
-            _row(self.add_button, self.duplicate_button, self.remove_button, stretch_first=False))
-        self.empty_hint = _muted(
-            tr(
-                "Add text to put a title or captions on the video. Drag it on the preview to "
-                "move it."))
+        layout.addWidget(_row(self.add_button, self.duplicate_button, self.remove_button))
+        self.empty_hint = _muted(tr("Put a title on the video. Drag it to move it."))
         layout.addWidget(self.empty_hint)
 
         self.editor = QWidget()
@@ -162,7 +166,9 @@ class CaptionsPanel(QWidget):
 
         def row(label: str, widget: QWidget) -> None:
             n = grid.rowCount()
-            grid.addWidget(_muted(label, wrap=False), n, 0, Qt.AlignmentFlag.AlignTop)
+            side = Qt.AlignmentFlag.AlignTop if widget is self.text_box else (
+                Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(_muted(label, wrap=False), n, 0, side)
             grid.addWidget(widget, n, 1)
 
         self.text_box = TextBox()
@@ -223,7 +229,8 @@ class CaptionsPanel(QWidget):
         # Two lines: the check box with its long name, then the color and opacity under it. Side by
         # side they needed more than the settings panel is wide at the smallest window.
         row(tr("Box"), self.box_check)
-        row("", _row(self.box_button, self.box_opacity))
+        self.box_row = _row(self.box_button, self.box_opacity)
+        row("", self.box_row)
         self.align_group = QButtonGroup(self)
         aligns = QHBoxLayout()
         aligns.setSpacing(4)
@@ -276,7 +283,7 @@ class CaptionsPanel(QWidget):
         self.time_error.setWordWrap(True)
         self.time_error.hide()
         grid.addWidget(self.time_error, grid.rowCount(), 1)
-        self.fade_in_box, self.fade_out_box = QDoubleSpinBox(), QDoubleSpinBox()
+        self.fade_in_box, self.fade_out_box = SpinBox(), SpinBox()
         for box, name, word in ((self.fade_in_box, "fade_in", "in"), (self.fade_out_box,
                                                                       "fade_out", "out")):
             box.setRange(0.0, FADE_MAX)
@@ -302,6 +309,9 @@ class CaptionsPanel(QWidget):
         grid.addWidget(self.times_hint, grid.rowCount(), 0, 1, 2)
 
         # --- the logo
+        layout.addSpacing(12)
+        layout.addWidget(rule())
+        layout.addSpacing(8)
         layout.addWidget(self._heading(tr("Logo")))
         self.logo_name = _muted(tr("None"), wrap=False)
         self.logo_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -315,7 +325,8 @@ class CaptionsPanel(QWidget):
         self.logo_remove.clicked.connect(
             lambda: self.edited.emit(
                 lambda s: setattr(s.edit.logo, "file", ""), tr("Remove logo"), True))
-        layout.addWidget(_row(self.logo_name, self.logo_choose, self.logo_remove))
+        self.logo_row = _row(self.logo_name, self.logo_choose, self.logo_remove)
+        layout.addWidget(self.logo_row)
         self.logo_missing = Note(tr("The logo file can't be found. Choose it again."))
         self.logo_missing.setObjectName("error")
         self.logo_missing.setWordWrap(True)
@@ -364,37 +375,63 @@ class CaptionsPanel(QWidget):
         layout = QVBoxLayout(self.subtitles_page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        self.auto_button = QPushButton(tr("Make captions automatically…"))
-        self.auto_button.setToolTip(
-            tr(
-                "Listen to the speech in this video and write it down as captions. It all "
-                "runs on this PC."))
+        # None yet: make them, or take a file.
+        self.auto_button = QPushButton(tr("Make captions"))
+        self.auto_button.setObjectName("primary")
+        self.auto_button.setMinimumHeight(40)
+        self.auto_button.setProperty("iconName", "captions")
+        self.auto_button.setIcon(icons.beside_text("captions", theme.colors()["accent_text"]))
+        self.auto_button.setIconSize(QSize(24, 18))
         self.auto_button.clicked.connect(self.autoCaptionsRequested.emit)
         layout.addWidget(self.auto_button)
-        self.auto_hint = _muted(
-            tr(
-                "Writes the speech down for you, in many languages. Runs on this PC, with no "
-                "internet after a one-time download of the speech model."))
+        self.auto_hint = _muted(tr("Writes down what is said, on this PC."))
         layout.addWidget(self.auto_hint)
-        self.sub_name = _muted(tr("No caption file"), wrap=False)
-        self.sub_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.sub_choose = QPushButton(tr("Choose…"))
+        self.sub_choose = QPushButton(tr("Use a caption file I have…"))
+        self.sub_choose.setObjectName("link")
+        self.sub_choose.setProperty("start", True)
         self.sub_choose.setToolTip(
             tr("Burn the words of an .srt, .vtt or .ass file into the picture"))
         self.sub_choose.clicked.connect(self._choose_subtitles)
-        self.sub_remove = QPushButton(tr("Remove"))
+        layout.addWidget(self.sub_choose, 0, Qt.AlignmentFlag.AlignLeft)
+        # There are some: which, and what can be done with them.
+        self.sub_card = QFrame()
+        self.sub_card.setObjectName("card")
+        card = QVBoxLayout(self.sub_card)
+        card.setContentsMargins(12, 8, 12, 12)
+        card.setSpacing(6)
+        self.sub_name = QLabel()
+        self.sub_name.setObjectName("cardTitle")
+        self.sub_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.sub_count = _muted(wrap=False)
+        self.sub_remove = icon_button("trash", tr("Take the captions off the video"))
         self.sub_remove.clicked.connect(
             lambda: self.edited.emit(
-                lambda s: setattr(s.edit.subtitles, "file", ""), tr("Remove subtitles"), True))
-        layout.addWidget(_row(self.sub_name, self.sub_choose, self.sub_remove))
+                lambda s: setattr(s.edit.subtitles, "file", ""), tr("Remove captions"), True))
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        words.addWidget(lead(self.sub_name))
+        words.addWidget(self.sub_count)
+        line = QHBoxLayout()
+        line.addLayout(words, 1)
+        line.addWidget(self.sub_remove)
+        card.addLayout(line)
         self.edit_captions_button = QPushButton(tr("Edit captions…"))
+        self.edit_captions_button.setObjectName("primary")
         self.edit_captions_button.setToolTip(tr("Fix the words and the times of the captions"))
         self.edit_captions_button.clicked.connect(self.editCaptionsRequested.emit)
-        layout.addWidget(self.edit_captions_button)
-        self.sub_message = Note(tr("The subtitle file can't be found. Choose it again."))
+        self.again_button = QPushButton(tr("Make them again…"))
+        self.again_button.setObjectName("onCard")
+        self.again_button.clicked.connect(self.autoCaptionsRequested.emit)
+        card.addWidget(self.edit_captions_button)
+        card.addWidget(self.again_button)
+        layout.addWidget(self.sub_card)
+        self.sub_message = Note(tr("The caption file can't be found. Choose it again."))
         self.sub_message.setObjectName("error")
         self.sub_message.setWordWrap(True)
         layout.addWidget(self.sub_message)
+        self.sub_look = self._heading(trc("captions", "Look"))
+        self.sub_look.setContentsMargins(0, 12, 0, 0)
+        layout.addWidget(self.sub_look)
         self.sub_options = QWidget()
         sub_grid = QGridLayout(self.sub_options)
         sub_grid.setContentsMargins(0, 0, 0, 0)
@@ -405,40 +442,40 @@ class CaptionsPanel(QWidget):
         self.sub_font.setEditable(False)
         self.sub_font.currentFontChanged.connect(
             lambda font: self._edit_subtitles(
-                lambda sub: setattr(sub, "font", font.family()), tr("Subtitle font")))
+                lambda sub: setattr(sub, "font", font.family()), tr("Caption font")))
         self.sub_size = _percent_box(
             *SUBTITLE_SIZE,
-            tip=tr("The height of the subtitle text as a share of the "
+            tip=tr("The height of the captions as a share of the "
                    "video's height"))
         self.sub_size.valueChanged.connect(
             lambda v: self._edit_subtitles(
-                lambda sub: setattr(sub, "size", round(v / 100, 4)), tr("Subtitle size")))
+                lambda sub: setattr(sub, "size", round(v / 100, 4)), tr("Caption size")))
         self.sub_bold = QCheckBox(tr("Bold"))
         self.sub_bold.toggled.connect(
             lambda on: self._edit_subtitles(
-                lambda sub: setattr(sub, "bold", on), tr("Subtitle bold")))
-        self.sub_color = ColorButton(tr("Subtitle color"))
+                lambda sub: setattr(sub, "bold", on), tr("Caption bold")))
+        self.sub_color = ColorButton(tr("Caption color"))
         self.sub_color.picked.connect(
             lambda c: self._edit_subtitles(
-                lambda sub: setattr(sub, "color", c), tr("Subtitle color")))
-        self.sub_outline_color = ColorButton(tr("Subtitle outline color"))
+                lambda sub: setattr(sub, "color", c), tr("Caption color")))
+        self.sub_outline_color = ColorButton(tr("Caption outline color"))
         self.sub_outline_color.picked.connect(
             lambda c: self._edit_subtitles(
-                lambda sub: setattr(sub, "outline_color", c), tr("Subtitle outline")))
+                lambda sub: setattr(sub, "outline_color", c), tr("Caption outline")))
         self.sub_outline = _percent_box(
             *OUTLINE_SIZE, tip=tr("How thick the outline is, as a share of the "
                                   "text size"))
         self.sub_outline.setSpecialValueText(tr("None"))
         self.sub_outline.valueChanged.connect(
             lambda v: self._edit_subtitles(
-                lambda sub: setattr(sub, "outline", round(v / 100, 4)), tr("Subtitle outline")))
+                lambda sub: setattr(sub, "outline", round(v / 100, 4)), tr("Caption outline")))
         self.sub_position = QComboBox()
         for key, label in SUBTITLE_POSITIONS.items():
             self.sub_position.addItem(tr(label), key)
         self.sub_position.currentIndexChanged.connect(
             lambda: self._edit_subtitles(
                 lambda sub: setattr(sub, "position", self.sub_position.currentData()),
-                tr("Subtitle position")))
+                tr("Caption position")))
         for n, (label, widget) in enumerate(
             ((tr("Font"), self.sub_font), (tr("Size"), _row(self.sub_size, self.sub_bold)),
              (tr("Color"), _row(self.sub_color, QWidget(), stretch_first=False)),
@@ -453,14 +490,11 @@ class CaptionsPanel(QWidget):
                 "off to use the font, size, color and place chosen here instead."))
         self.sub_own_style.toggled.connect(
             lambda on: self._edit_subtitles(
-                lambda sub: setattr(sub, "own_style", on), tr("Subtitle style")))
+                lambda sub: setattr(sub, "own_style", on), tr("Caption style")))
         layout.addWidget(self.sub_own_style)
         layout.addWidget(self.sub_options)
-        layout.addWidget(
-            _muted(
-                tr(
-                    "Subtitles are timed for the original video; cuts and speed changes are taken "
-                    "into account. You see them in the picture when you press Result.")))
+        self.sub_hint = _muted()
+        layout.addWidget(self.sub_hint)
 
         for combo in self.findChildren(QComboBox):
             combo.setSizeAdjustPolicy(
@@ -516,10 +550,14 @@ class CaptionsPanel(QWidget):
         have = self.selected >= 0
         self.editor.setVisible(have)
         self.empty_hint.setVisible(not texts)
+        for button in (self.duplicate_button, self.remove_button):
+            button.setVisible(have)  # there is nothing to do it to without a text
         self.duplicate_button.setEnabled(have and len(texts) < MAX_TEXTS)
         self.remove_button.setEnabled(have)
         self.add_button.setEnabled(len(texts) < MAX_TEXTS)
         self.list.setVisible(bool(texts))
+        line = max(self.list.sizeHintForRow(0), 24)
+        self.list.setFixedHeight(line * min(max(len(texts), 1), 3) + 4)
         if not have:
             return
         item = texts[self.selected]
@@ -536,8 +574,7 @@ class CaptionsPanel(QWidget):
         self.box_check.setChecked(item.box)
         self.box_button.set_color(item.box_color)
         self.box_opacity.setValue(item.box_opacity * 100)
-        self.box_button.setEnabled(item.box)
-        self.box_opacity.setEnabled(item.box)
+        self.box_row.setVisible(item.box)
         self.align_group.button(list(ALIGNMENTS).index(item.align)).setChecked(True)
         for edit, which in ((self.start_edit, "start"), (self.end_edit, "end")):
             if not edit.hasFocus():
@@ -551,6 +588,12 @@ class CaptionsPanel(QWidget):
         self.logo_name.setText(_short(Path(logo.file).name) if has else tr("None"))
         self.logo_name.setToolTip(logo.file if has else "")
         self.logo_remove.setEnabled(has)
+        self.logo_remove.setVisible(has)
+        self.logo_name.setVisible(has)
+        self.logo_choose.setText(tr("Choose…") if has else tr("Add a logo…"))
+        self.logo_choose.setSizePolicy(
+            QSizePolicy.Policy.Preferred if has else QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed)
         self.logo_options.setVisible(has)
         self.logo_missing.setVisible(has and not Path(logo.file).is_file())
         if logo:
@@ -563,22 +606,34 @@ class CaptionsPanel(QWidget):
     def _show_subtitles(self) -> None:
         sub = self.edit.subtitles if self.edit else None
         has = bool(sub and sub.file)
-        self.sub_name.setText(_short(Path(sub.file).name) if has else tr("No caption file"))
+        there = has and Path(sub.file).is_file()
+        for widget in (self.auto_button, self.auto_hint):
+            widget.setVisible(not has)
+        self.sub_choose.setVisible(not there)
+        for widget in (self.sub_card, self.sub_look, self.sub_hint):
+            widget.setVisible(has)
+        self.sub_name.setText(_short(Path(sub.file).name) if has else "")
+        count = self._count(Path(sub.file)) if there else 0
+        self.sub_count.setText(ntr(count, "{n} caption", "{n} captions") if count else "")
+        self.sub_count.setVisible(bool(count))
         self.sub_name.setToolTip(sub.file if has else "")
         self.sub_remove.setEnabled(has)
         self.sub_options.setVisible(has)
         own_style_file = has and Path(sub.file).suffix.lower() in (".ass", ".ssa")
         self.sub_own_style.setVisible(own_style_file)
         self.sub_options.setEnabled(not (own_style_file and sub.own_style))
-        self.sub_message.setVisible(has and not Path(sub.file).is_file())
+        self.sub_message.setVisible(has and not there)
+        self.sub_hint.setText(
+            tr("Press Result to see them on the picture."
+               ) if own_style_file else tr("Captions follow your cuts and speed."))
         editable = has and Path(sub.file).suffix.lower() in EDITABLE_EXTENSIONS and Path(
             sub.file).is_file()
         self.edit_captions_button.setVisible(has)
         self.edit_captions_button.setEnabled(editable)
         self.edit_captions_button.setToolTip(
             tr("Fix the words and the times of the captions") if editable or not has else
-            tr("Only .srt and .vtt subtitle files can be edited here") if Path(sub.file).is_file(
-            ) else tr("The subtitle file can't be found"))
+            tr("Only .srt and .vtt caption files can be edited here") if Path(sub.file).is_file(
+            ) else tr("The caption file can't be found"))
         if sub:
             self.sub_own_style.setChecked(sub.own_style)
             index = self.sub_font.findText(sub.font)
@@ -590,6 +645,17 @@ class CaptionsPanel(QWidget):
             self.sub_outline_color.set_color(sub.outline_color)
             self.sub_outline.setValue(sub.outline * 100)
             self.sub_position.setCurrentIndex(max(self.sub_position.findData(sub.position), 0))
+
+    def _count(self, path: Path) -> int:
+        """How many captions the file has (read again only when it changes)."""
+        try:
+            stamp = (path, path.stat().st_mtime_ns)
+            if self._counted[0] != stamp:
+                text, _ = read_text_with_encoding(path)
+                self._counted = (stamp, len(parse_cues(text, subtitle_kind(path, text))))
+        except (OSError, ValueError):
+            return 0
+        return self._counted[1]
 
     def select(self, index: int) -> None:
         """Select a text from outside (a click on it in the preview)."""
@@ -725,13 +791,13 @@ class CaptionsPanel(QWidget):
         current = self.edit.subtitles.file if self.edit else ""
         patterns = " ".join(f"*{extension}" for extension in SUBTITLE_EXTENSIONS)
         path, _ = QFileDialog.getOpenFileName(
-            self, tr("Choose a subtitle file"),
+            self, tr("Choose a caption file"),
             str(Path(current).parent) if current else "",
-            tr("Subtitles ({patterns})", patterns=patterns) + ";;" + tr("All files (*)"))
+            tr("Captions ({patterns})", patterns=patterns) + ";;" + tr("All files (*)"))
         if path:
             self.edited.emit(
                 lambda s: setattr(s.edit.subtitles, "file", str(Path(path))),
-                tr("Choose subtitles"), True)
+                tr("Choose captions"), True)
 
 
 def _time_text(item: TextItem, which: str) -> str:

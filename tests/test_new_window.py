@@ -17,7 +17,9 @@ try:
     from PySide6.QtCore import QEvent, QPoint, QRectF, QSettings, Qt
     from PySide6.QtGui import QImage
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QApplication
+
+    from video_converter.ui import dialogs
 except ImportError:  # pragma: no cover - depends on the environment
     QApplication = None
 
@@ -371,12 +373,9 @@ class OneVideoTests(WindowCase):
         self.load(self.a)
         window = self.window
 
-        def leave_out(box):
-            next(b for b in box.buttons() if "Leave" in b.text()).click()
-            return 0
-
-        with mock.patch.object(QMessageBox, "exec", new=leave_out):
+        with mock.patch.object(dialogs, "question", return_value=False) as asked:
             self.assertEqual(window.add_paths([self.photo]), 0)
+        self.assertIn("Leave the photos out", asked.call_args.args)
         self.assertFalse(window.one_video)
         self.assertEqual(len(window.items), 1)
 
@@ -809,7 +808,7 @@ class SearchTests(WindowCase):
             *inspector.pages.values(), inspector.shape_bar, inspector.export_options,
             inspector.times
         ]
-        for section in inspector.all_sections:
+        for section in inspector.sections:
             self.assertTrue(
                 any(place is section or place.isAncestorOf(section) for place in places),
                 section.objectName())
@@ -895,7 +894,7 @@ class SettingsTests(WindowCase):
     def test_changes_count_at_once_and_are_kept(self):
         item, = self.load(self.a)
         window = self.window
-        window.build_settings("exports")
+        window.build_settings("video")
         window.gpu_action.setChecked(False)
         self.assertFalse(item.settings.edit.use_gpu)
         self.assertFalse(window._saved_bool("useGraphicsCard", True))
@@ -916,6 +915,95 @@ class SettingsTests(WindowCase):
         speech_models.delete_model(model, root)  # nothing there: nothing happens
 
 
+class ToolTests(WindowCase):
+    """Only what can be used for the file on screen is on, and the open tool is not forgotten."""
+
+    def on(self):
+        return {key for key, button in self.window.tool_buttons.items() if button.isEnabled()}
+
+    def test_a_tool_comes_back_with_a_file_it_can_be_used_for(self):
+        window = self.window
+        self.assertEqual(self.on(), set())
+        bad = self.tmp / "bad.mp4"
+        bad.write_bytes(b"x" * 900)
+        self.load(self.a, bad)
+        window.media_list.setCurrentRow(0)
+        window.show_tool("shape")
+        window.media_list.setCurrentRow(1)
+        self.assertEqual(self.on(), set())
+        self.assertEqual(window.tool, "")
+        self.assertFalse(window.shape_bar.isVisible())
+        self.assertEqual(window.view.nothing.state, "broken")
+        self.assertFalse(window.play_button.isEnabled())
+        window.media_list.setCurrentRow(0)
+        self.assertEqual(window.tool, "shape")
+        self.assertTrue(window.shape_bar.isVisible())
+        self.assertEqual(self.on(), set(window.tool_buttons))
+
+    def test_the_shape_bar_is_only_there_while_its_tool_is_open(self):
+        item, = self.load(self.a)
+        window = self.window
+        window.show_tool("picture")
+        new = item.settings.copy()
+        new.edit.brightness = 0.1
+        window.push_settings(new, "x")  # (showing the settings again used to bring it back)
+        self.assertFalse(window.shape_bar.isVisible())
+
+    def test_what_is_off_is_not_found_by_search_either(self):
+        item, song = self.load(self.a, self.song)
+        window = self.window
+        window.media_list.setCurrentRow(0)
+        names = {entry.name for entry in window.search_entries()}
+        self.assertIn("Steady shaky video", names)
+        window.media_list.setCurrentRow(1)
+        names = {entry.name for entry in window.search_entries()}
+        self.assertNotIn("Steady shaky video", names)
+        self.assertIn("Volume", names)
+
+    def test_nothing_is_cut_while_it_records(self):
+        item, = self.load(self.a)
+        window = self.window
+        window.cut_at("split", 1.0)
+        keep = list(item.settings.edit.keep)
+        window.player.seek(2.0)
+        window.media_list.setFocus()
+        window._countdown.start()
+        self.assertTrue(window.recording)
+        window.inspector.voices.set_recording(True, "Recording… 0:01")
+        for key in (Qt.Key.Key_S, Qt.Key.Key_X, Qt.Key.Key_I, Qt.Key.Key_O, Qt.Key.Key_Delete):
+            QTest.keyClick(window.media_list, key)
+        self.assertEqual(item.settings.edit.keep, keep)
+        self.assertIsNone(item.settings.edit.start)
+        self.assertEqual(len(window.items), 1)
+        self.assertFalse(window.timeline.isEnabled())
+        self.assertFalse(window.undo_action.isEnabled())
+        self.assertEqual(window.view.note, "Recording… 0:01")
+        window._countdown.stop()
+        window.inspector.voices.set_recording(False)
+        self.assertTrue(window.timeline.isEnabled())
+        self.assertTrue(window.undo_action.isEnabled())
+        self.assertEqual(window.view.note, "")
+
+    def test_a_file_that_cannot_be_read_is_not_counted(self):
+        bad = self.tmp / "bad.mp4"
+        bad.write_bytes(b"x" * 900)
+        self.load(self.a, self.b, bad)
+        self.window.select_all_files()
+        self.assertEqual(self.window.scope_label.text(), "Changing 2 files")
+
+    def test_removing_a_file_that_cannot_be_read_leaves_the_other_selected_ones(self):
+        bad = self.tmp / "bad.mp4"
+        bad.write_bytes(b"x" * 900)
+        self.load(self.a, self.b, bad)
+        window = self.window
+        window.media_list.setCurrentRow(2)
+        window.select_all_files()
+        window.view.nothing.buttons["remove"].click()
+        self.assertEqual([item.path for item in window.items], [self.a, self.b])
+        window.undo_stack.undo()
+        self.assertEqual(len(window.items), 3)
+
+
 class SoundOnlyTests(WindowCase):
 
     def test_a_song_beside_videos_stays_an_mp3(self):
@@ -927,6 +1015,79 @@ class SoundOnlyTests(WindowCase):
         window.finish_export(True)
         outputs = {job.source.name: job.settings.output for job in self.jobs()}
         self.assertEqual(outputs["song.mp3"], OUTPUT_AUDIO)
+
+
+class SliderTests(unittest.TestCase):
+    """The slider that shows how far a value is from normal."""
+
+    def setUp(self):
+        from video_converter.ui.slider import Slider
+
+        self.slider = Slider(100)
+        self.addCleanup(self.slider.deleteLater)
+        self.slider.setRange(50, 200)
+        self.slider.resize(200, 24)
+
+    def test_normal_is_in_the_middle_whatever_the_ends_are(self):
+        self.assertEqual([self.slider.share(v) for v in (50, 100, 200)], [0.0, 0.5, 1.0])
+        for value in range(50, 201, 10):
+            self.assertEqual(self.slider.value_at(self.slider.share(value)), value)
+
+    def test_it_follows_the_mouse_and_a_double_click_brings_normal_back(self):
+        QTest.mousePress(self.slider, Qt.MouseButton.LeftButton, pos=QPoint(190, 12))
+        self.assertEqual(self.slider.value(), 200)
+        self.assertTrue(self.slider.isSliderDown())
+        QTest.mouseMove(self.slider, QPoint(10, 12))
+        QTest.mouseRelease(self.slider, Qt.MouseButton.LeftButton, pos=QPoint(10, 12))
+        self.assertFalse(self.slider.isSliderDown())
+        QTest.mouseDClick(self.slider, Qt.MouseButton.LeftButton, pos=QPoint(10, 12))
+        self.assertEqual(self.slider.value(), 100)
+
+    def test_it_runs_from_the_right_in_arabic(self):
+        self.slider.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        QTest.mousePress(self.slider, Qt.MouseButton.LeftButton, pos=QPoint(190, 12))
+        QTest.mouseRelease(self.slider, Qt.MouseButton.LeftButton, pos=QPoint(190, 12))
+        self.assertEqual(self.slider.value(), 50)
+
+
+class CaptionLayoutTests(unittest.TestCase):
+    """Live captions are laid out like those of the export."""
+
+    def test_lines_are_evened_out_like_libass_does(self):
+        from video_converter.ui.caption_paint import balanced_lines
+
+        self.assertEqual(
+            balanced_lines("and the beach was still empty", len, 24),
+            ["and the beach", "was still empty"])
+        self.assertEqual(balanced_lines("one\ntwo words", len, 40), ["one", "two words"])
+        self.assertEqual(balanced_lines("", len, 40), [""])
+
+
+class QueueReasonTests(unittest.TestCase):
+
+    def test_common_problems_say_what_to_do_and_others_what_happened(self):
+        from video_converter.jobs import Job
+        from video_converter.project import ClipSettings
+        from video_converter.ui.queue_panel import reason
+
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder) / "clip.mp4"
+            clip.write_bytes(b"x")
+            job = Job(clip, ClipSettings())
+            for error, words in (("av_write: No space left on device", "disk is full"),
+                                 ("out.mp4: Permission denied", "another folder"),
+                                 ("song.mp3: No such file or directory",
+                                  "needs is missing"), ("Unexpected error: something odd",
+                                                        "something odd"), ("", "isn't known")):
+                job.error = error
+                self.assertIn(words, reason(job))
+                self.assertNotIn("Unexpected error", reason(job))
+            job.output_dir = Path(folder) / "gone"
+            self.assertIn("folder it is saved in", reason(job))
+            clip.unlink()
+            self.assertIn(
+                "clip.mp4 isn't where it was",
+                reason(job).replace("\u2068", "").replace("\u2069", ""))
 
 
 if __name__ == "__main__":
