@@ -292,7 +292,7 @@ class WindowTests(unittest.TestCase):
         self.assertIn(APP_NAME, about.call_args.args[1])
 
     def test_the_window_title_has_the_new_version(self):
-        self.assertIn("3.5.0", self.new_window().windowTitle())
+        self.assertIn("4.0.0", self.new_window().windowTitle())
 
 
 class CrashBoxTests(unittest.TestCase):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QRectF, Qt, QSize
+from PySide6.QtCore import QRect, QByteArray, QRectF, Qt, QSize
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
@@ -188,7 +188,9 @@ def beside_text(
         pixmap = QPixmap((size + gap) * scale, size * scale)
         pixmap.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pixmap)
-        painter.drawPixmap(gap * scale if rtl else 0, 0, picture.pixmap(QSize(size, size), scale))
+        # (the place is given in full, or a pixmap made for a fine screen is drawn smaller)
+        place = QRect(gap * scale if rtl else 0, 0, size * scale, size * scale)
+        painter.drawPixmap(place, picture.pixmap(QSize(size, size), scale))
         painter.end()
         pixmap.setDevicePixelRatio(scale)
         result.addPixmap(pixmap)

@@ -549,18 +549,21 @@ class MessageTests(unittest.TestCase):
             self.assertEqual(english_words(text, ("clip.mp4", )), [], text)
 
     def test_the_labels_the_engine_keeps_in_tables_are_translated(self):
-        from video_converter import captions, gpu, output, project, video
+        from video_converter import captions, destinations, gpu, output, video
         from video_converter.core import QUALITY_PRESETS
         from video_converter.jobs import JobState
         from video_converter.ui import inspector
+        from video_converter.video import edit, hide
 
         labels = [
             *video.FIT_MODES.values(), *video.RESOLUTIONS, *video.FRAME_RATES,
             *video.VIDEO_QUALITY, *(label for label, _ in video.LOOKS.values()),
             *(fmt.label for fmt in output.OUTPUT_FORMATS.values()),
-            *(fmt.hint
-              for fmt in output.OUTPUT_FORMATS.values() if fmt.hint), *output.TARGET_PRESETS,
-            *QUALITY_PRESETS, *project.PRESETS, *captions.ALIGNMENTS.values(),
+            *(fmt.hint for fmt in output.OUTPUT_FORMATS.values() if fmt.hint),
+            *output.TARGET_PRESETS, *QUALITY_PRESETS,
+            *(text for d in destinations.DESTINATIONS
+              for text in (d.name, d.hint)), *hide.HIDE_MODES.values(),
+            *(name for name, _ in edit.TRANSITIONS.values()), *captions.ALIGNMENTS.values(),
             *captions.LOGO_CORNERS.values(), *captions.SUBTITLE_POSITIONS.values(),
             *gpu.LABELS.values(), *(s.value for s in JobState), *inspector.ADJUST_LABELS.values(),
             *inspector.STABILIZE_LABELS.values(), *inspector.NOISE_LABELS.values(),
@@ -568,7 +571,8 @@ class MessageTests(unittest.TestCase):
             *(text for text, _ in inspector.SHAPES), *inspector.SHAPE_HINTS.values(),
         ]
         for label in labels:
-            self.assertEqual(english_words(tr(label)), [], label)
+            names = ("Discord", "WhatsApp", "YouTube", "Reels", "Shorts")
+            self.assertEqual(english_words(tr(label), names), [], label)
 
     def test_the_parts_of_a_summary_are_isolated_in_arabic(self):
         from video_converter.i18n import FSI, PDI

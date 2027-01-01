@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import sys
 import uuid
 from dataclasses import dataclass, field
@@ -359,3 +360,20 @@ class ProjectStore:
     def recovery_session(self, path: Path) -> str:
         name = Path(path).stem
         return name[len(RECOVERY_PREFIX):] if name.startswith(RECOVERY_PREFIX) else name
+
+
+def back_up(folder: Path, own_presets: str = "",
+            name: str = "projects before 4.0") -> Optional[Path]:
+    """Copy the saved work (and the user's own presets) next to its folder, once: before a new
+    version writes to it for the first time. Returns the copy, or None when there was nothing to
+    do."""
+    target = folder.with_name(name)
+    if target.exists() or not any(folder.glob("*.json")):
+        return None
+    half = folder.with_name(name + ".part")
+    shutil.rmtree(half, ignore_errors=True)
+    shutil.copytree(folder, half, ignore=shutil.ignore_patterns("recordings"))
+    if own_presets:
+        (half / "own presets.json.txt").write_text(own_presets, encoding="utf-8")
+    half.replace(target)
+    return target

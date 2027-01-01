@@ -285,6 +285,7 @@ class CaptionsPanel(QWidget):
             box.setSuffix(" s")
             box.setSpecialValueText(tr("Off"))
             box.setKeyboardTracking(False)
+            box.setMinimumWidth(68)  # two of them and their names have to fit one row
             box.setToolTip(
                 tr("Seconds the text takes to fade in") if word ==
                 "in" else tr("Seconds the text takes to fade out"))

@@ -303,6 +303,8 @@ class WindowTests(unittest.TestCase):
         self.window = None
 
     def close(self, window):
+        window.queue.cancel_all()
+        pump(TIMEOUT, lambda: not window.queue.busy)
         window.close()
         window.loader.shutdown(wait=True)
         window.deleteLater()

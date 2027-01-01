@@ -670,7 +670,7 @@ class Timeline(QWidget):
         wave = QRectF(left, inner.top() + thumbs_h, right - left, inner.height() - thumbs_h)
         if self.waveform:
             mid, half = wave.center().y(), wave.height() / 2 - 2
-            p.setPen(QPen(QColor(c["accent"]), 1.0))
+            p.setPen(QPen(QColor(c["accent"]), 1.4))
             count = len(self.waveform)
             for col in range(int(wave.width()) + 1):
                 x = wave.left() + col + 0.5

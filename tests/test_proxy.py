@@ -1142,7 +1142,11 @@ class MainWindowPreviewTests(unittest.TestCase):
         view._move_center_to(rect_before.center())
         self.assertAlmostEqual(moves[-1][0], item.settings.edit.pos_x, places=2)
         # Exports and the before/after picture read the original file at its own size.
-        job = self.window._make_job(item)
+        self.window.queue.pause()
+        self.window.export_files([item])
+        job = self.window.queue.jobs[-1]
+        self.window.queue.cancel_all()
+        pump(TIMEOUT, lambda: not self.window.queue.busy)
         self.assertEqual(job.source, item.path)
         self.assertEqual((job.info.width, job.info.height), (320, 180))
         with mock.patch("video_converter.ui.main_window.playback.render_frame") as render:

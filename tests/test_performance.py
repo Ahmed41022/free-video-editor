@@ -474,7 +474,7 @@ class WindowTests(FolderCase):
         self.assertEqual(self.window.player.source, item.path)
         self.assertTrue(pump(TIMEOUT, lambda: self.window.view.raw is not None))
         self.assertEqual(self.window.timeline.duration, item.info.duration)
-        self.assertIn("320", item.list_item.text())
+        self.assertIn("320", item.note)
         self.assertEqual(self.window.timeline.wave_message(), "Loading…")
         wave.set()
         self.assertTrue(pump(TIMEOUT, lambda: self.window.timeline.waveform))
@@ -718,7 +718,7 @@ class TimelinePictureTests(unittest.TestCase):
             "size":
             lambda t: t.resize(640, 160),
             "colors":
-            lambda t: self.enterContext(mock.patch.dict(theme._current, {"track": "#123456"})),
+            lambda t: self.enterContext(mock.patch.dict(theme._current, {"raised": "#123456"})),
             "nothing left":
             lambda t: t.clear(),
         }

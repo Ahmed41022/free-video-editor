@@ -19,9 +19,8 @@ from video_converter.core import (
 from video_converter.core.probe import _ffmpeg_info_text
 from video_converter.jobs import Job, run_job
 from video_converter.output import MB, OUTPUT_FORMATS, SizeFit
-from video_converter.project import (
-    OUTPUT_AUDIO, PRESETS, ClipSettings, apply_preset, describe, output_file_for,
-)
+from video_converter import destinations
+from video_converter.project import (OUTPUT_AUDIO, ClipSettings, describe, output_file_for, )
 from video_converter.stills import save_frame
 from video_converter.video import (
     JoinJob, JoinPart, VideoEdit, VideoJob, convert_video, edit_fit, fit_summary, format_warning,
@@ -372,13 +371,10 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(ClipSettings.from_dict({"edit": {"target_mb": 0}}).edit.target_mb, 0.0)
         self.assertEqual(ClipSettings.from_dict({"edit": {"target_mb": 16}}).edit.target_mb, 16.0)
 
-    def test_the_phone_preset_is_always_h264_in_an_mp4_without_a_size_limit(self):
+    def test_a_phone_always_gets_h264_in_an_mp4_without_a_size_limit(self):
         settings = ClipSettings(edit=VideoEdit(video_format="hevc", target_mb=10.0))
-        phone = apply_preset(settings, PRESETS["Play on phone (keeps the whole picture)"])
+        phone = destinations.apply(destinations.BY_KEY["phone"], settings, shape=False)
         self.assertEqual((phone.edit.video_format, phone.edit.target_mb), ("mp4", 0.0))
-        other = apply_preset(settings, PRESETS["TikTok, Reels, Shorts"])
-        self.assertEqual(
-            other.edit.video_format, "hevc")  # the other presets leave the format alone
 
     def test_file_names_follow_the_format(self):
         source = Path("clip.mkv")

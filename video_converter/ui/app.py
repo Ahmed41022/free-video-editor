@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import faulthandler
+import logging
 import sys
 import time
 from pathlib import Path
@@ -12,11 +13,13 @@ from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .. import APP_NAME, autoupdate, diagnostics, i18n, tempclean
+from .. import APP_NAME, autoupdate, diagnostics, i18n, projects, tempclean
 from ..core import find_ffmpeg
 from ..decoding import force_software_decoding
 from ..i18n import tr
 from . import language, single_instance
+
+log = logging.getLogger(__name__)
 
 CRASH_DIALOG_GAP = 10.0  # seconds; a burst of errors shows one box, not a hundred
 
@@ -166,6 +169,11 @@ def main(paths: Optional[list[str]] = None) -> int:
 
     from .main_window import MainWindow
 
+    try:
+        presets = QSettings("VideoConverter", "Video Converter").value("presets", "")
+        projects.back_up(projects.default_folder(), presets if isinstance(presets, str) else "")
+    except OSError:
+        log.info("The saved work couldn't be copied first", exc_info=True)
     window = MainWindow(ffmpeg)
     window.watch_for_other_copies(instance)
     tempclean.sweep_in_background(

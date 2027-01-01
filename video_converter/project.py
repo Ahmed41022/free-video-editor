@@ -10,15 +10,14 @@ from typing import Any, Iterable, Optional
 
 from .captions import drawable, keep_own_captions, load_logo, load_subtitles, load_texts
 from .core import DEFAULT_QUALITY, QUALITY_PRESETS, output_path_for
-from .i18n import N_, join_parts, ntr, tr
+from .i18n import join_parts, ntr, tr
 from .output import GIF_FPS_RANGE, GIF_WIDTH_RANGE, OUTPUT_FORMATS, TARGET_RANGE
 from .sound import AUDIO_DENOISE, MUSIC_VOLUME_MAX, MUSIC_VOLUME_MIN, VOLUME_MAX, VOLUME_MIN
 from .timing import (
     FADE_MAX, SPEED_MAX, SPEED_MIN, normalize_keep, normalize_speeds, removed_parts,
 )
 from .video import (
-    ADJUSTMENTS, FIT_MODES, FRAME_RATES, LOOKS, RESOLUTIONS, STABILIZE, UP_TO_1080, VIDEO_QUALITY,
-    VideoEdit, output_tag,
+    ADJUSTMENTS, FIT_MODES, FRAME_RATES, LOOKS, RESOLUTIONS, STABILIZE, VideoEdit, output_tag,
 )
 
 from .video.edit import TRANSITION_RANGE, TRANSITIONS
@@ -250,82 +249,6 @@ def apply_to(
         for name in FRAMING_FIELDS:
             setattr(result.edit, name, copy.deepcopy(getattr(target.edit, name)))
         keep_own_captions(result.edit, target.edit)
-    return result
-
-
-# Preset name -> settings it changes. Presets only touch these fields.
-PRESETS: dict[str, dict[str, Any]] = {
-    # For a video that won't play on a phone: the whole picture, no bigger than 1080p, at a steady
-    # 60 fps. H.264 in an MP4 is the one thing every phone plays, so this preset says so whatever
-    # format was chosen.
-    N_("Play on phone (keeps the whole picture)"): {
-        "output": OUTPUT_VIDEO,
-        "aspect": None,
-        "resolution": UP_TO_1080,
-        "frame_rate": 60,
-        "crf": VIDEO_QUALITY["High"],
-        "mute": False,
-        "video_format": "mp4",
-        "target_mb": 0.0
-    },
-    N_("TikTok, Reels, Shorts"): {
-        "output": OUTPUT_VIDEO,
-        "aspect": (9, 16),
-        "fit": "crop",
-        "resolution": 1080,
-        "crf": VIDEO_QUALITY["High"]
-    },
-    N_("Instagram post (4:5)"): {
-        "output": OUTPUT_VIDEO,
-        "aspect": (4, 5),
-        "fit": "crop",
-        "resolution": 1080,
-        "crf": VIDEO_QUALITY["High"]
-    },
-    N_("Square post (1:1)"): {
-        "output": OUTPUT_VIDEO,
-        "aspect": (1, 1),
-        "fit": "crop",
-        "resolution": 1080,
-        "crf": VIDEO_QUALITY["High"]
-    },
-    N_("YouTube (16:9)"): {
-        "output": OUTPUT_VIDEO,
-        "aspect": (16, 9),
-        "fit": "blur",
-        "resolution": 1080,
-        "crf": VIDEO_QUALITY["High"]
-    },
-    N_("WhatsApp status"): {
-        "output": OUTPUT_VIDEO,
-        "aspect": (9, 16),
-        "fit": "blur",
-        "resolution": 720,
-        "crf": VIDEO_QUALITY["Smaller file"]
-    },
-    N_("MP3 audio"): {
-        "output": OUTPUT_AUDIO
-    },
-}
-
-
-def apply_preset(
-        settings: ClipSettings, values: dict[str, Any], has_picture: bool = True) -> ClipSettings:
-    """Return a copy of `settings` with a preset's values applied. A file with no picture
-    (`has_picture` False) stays an MP3 export: there is no video to make from it, whatever the
-    preset says."""
-    result = settings.copy()
-    for key, value in values.items():
-        if key == "output":
-            result.output = value
-        elif key == "audio_quality":
-            result.audio_quality = value
-        elif key in VideoEdit.__dataclass_fields__:
-            setattr(result.edit, key, value)
-        else:
-            raise KeyError(f"Unknown preset setting: {key}")
-    if not has_picture:
-        result.output = OUTPUT_AUDIO
     return result
 
 

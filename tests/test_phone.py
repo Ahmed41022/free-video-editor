@@ -15,9 +15,8 @@ from video_converter.cli import run as cli
 from video_converter import gpu
 from video_converter.core import MediaInfo, find_ffmpeg, parse_media_info, probe_media
 from video_converter.core.probe import _ffmpeg_info_text
-from video_converter.project import (
-    OUTPUT_VIDEO, PRESETS, ClipSettings, apply_preset, describe, output_file_for,
-)
+from video_converter.destinations import BY_KEY, apply
+from video_converter.project import (OUTPUT_VIDEO, ClipSettings, describe, output_file_for, )
 from video_converter.video import (
     FRAME_RATES, RESOLUTIONS, UP_TO_1080, JoinJob, JoinPart, VideoEdit, VideoJob, convert_video,
     frame_rate_hint, h264_level, join_clips, join_command, output_tag, plan_geometry, steady_rate,
@@ -152,15 +151,12 @@ class FrameRateSettingTests(unittest.TestCase):
 
 class PresetTests(unittest.TestCase):
 
-    def test_it_is_listed_first(self):
-        self.assertEqual(next(iter(PRESETS)), PHONE)
-
     def test_it_sets_exactly_the_intended_fields(self):
         base = ClipSettings(
             output="audio", edit=VideoEdit(
                 aspect=(4, 5), fit="blur", resolution=480, crf=28, mute=True, frame_rate=None,
                 rotate=90, speed=2.0, zoom=1.5, start=1.0, brightness=0.2))
-        result = apply_preset(base, PRESETS[PHONE])
+        result = apply(BY_KEY["phone"], base, shape=False)
         self.assertEqual(result.output, OUTPUT_VIDEO)
         edit = result.edit
         self.assertIsNone(edit.aspect)
@@ -173,7 +169,7 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(edit, expected)
 
     def test_it_has_no_crop_on_a_file_with_default_framing(self):
-        edit = apply_preset(ClipSettings(), PRESETS[PHONE]).edit
+        edit = apply(BY_KEY["phone"], ClipSettings(edit=VideoEdit(aspect=None)), False).edit
         geometry = plan_geometry(1728, 1080, edit)
         self.assertEqual((geometry.out_width, geometry.out_height), (1728, 1080))
         self.assertEqual(geometry.crop, (1728, 1080, 0, 0))

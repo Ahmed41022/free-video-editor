@@ -25,7 +25,7 @@ from video_converter.captions import (
     text_box, text_filter,
 )
 from video_converter.core import ConversionError, MediaInfo, find_ffmpeg, probe_media
-from video_converter.project import ClipSettings, apply_to, apply_preset, describe
+from video_converter.project import ClipSettings, apply_to, describe
 from video_converter.timing import output_spans_to_source, output_to_source, source_to_output
 from video_converter.video import (
     JoinJob, JoinPart, VideoEdit, VideoJob, clip_graph, convert_video, join_clips, plan_geometry,
@@ -576,10 +576,10 @@ class ApplyToTests(unittest.TestCase):
         self.assertEqual(self.target.edit.texts[0].text, "target text")
         self.assertEqual(self.source.edit.texts[0].text, "source text")
 
-    def test_a_preset_leaves_the_texts_logo_and_subtitles_alone(self):
-        from video_converter.project import PRESETS
-        for values in PRESETS.values():
-            result = apply_preset(self.source, values)
+    def test_a_destination_leaves_the_texts_logo_and_subtitles_alone(self):
+        from video_converter.destinations import DESTINATIONS, apply
+        for destination in DESTINATIONS:
+            result = apply(destination, self.source, shape=True)
             self.assertEqual(result.edit.texts, self.source.edit.texts)
             self.assertEqual(result.edit.logo, self.source.edit.logo)
             self.assertEqual(result.edit.subtitles, self.source.edit.subtitles)

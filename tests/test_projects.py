@@ -193,6 +193,17 @@ class StoreTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VIDEO_EDITOR_PROJECTS_DIR": "/elsewhere"}):
             self.assertEqual(projects.default_folder(), Path("/elsewhere"))
 
+    def test_the_work_is_copied_once_before_a_new_version_writes_to_it(self):
+        self.assertIsNone(projects.back_up(self.store.folder))  # nothing there yet
+        project = self.store.create("Old")
+        (self.store.folder / "recordings").mkdir()
+        (self.store.folder / "recordings" / "a.m4a").write_bytes(b"1")
+        copy = projects.back_up(self.store.folder, '{"Mine": {}}')
+        self.assertTrue((copy / f"{project.id}.json").is_file())
+        self.assertEqual((copy / "own presets.json.txt").read_text(), '{"Mine": {}}')
+        self.assertFalse((copy / "recordings").exists())
+        self.assertIsNone(projects.back_up(self.store.folder))  # only the first time
+
     def test_a_hundred_files_are_written_in_well_under_ten_milliseconds(self):
         import time
 
